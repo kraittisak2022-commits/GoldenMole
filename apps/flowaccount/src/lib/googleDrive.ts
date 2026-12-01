@@ -247,12 +247,42 @@ export async function uploadResumableToDrive(
       continue;
     }
 
+    if (res.status === 404 || res.status === 410) {
+      throw new Error('เซสชันอัปโหลด Google Drive หมดอายุ กรุณาลองอัปโหลดใหม่อีกครั้ง');
+    }
+
     const retryable = res.status === 0 || res.status === 429 || res.status >= 500;
-    if (!retryable || attempt >= 4) {
+    if (!retryable || attempt >= 5) {
       throw new Error('อัปโหลดไฟล์ไปยัง Google Drive ไม่สำเร็จ กรุณาลองอีกครั้ง');
     }
 
+    const delayMs = Math.min(1000 * 2 ** attempt, 15_000);
     attempt += 1;
-    await new Promise((r) => setTimeout(r, Math.min(1000 * 2 ** attempt, 8000)));
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(resolve, delayMs);
+      opts.signal?.addEventListener(
+        'abort',
+        () => {
+          clearTimeout(timer);
+          reject(new Error('ยกเลิกการอัปโหลดแล้ว'));
+        },
+        { once: true },
+      );
+    });
+
+    // Query Drive for committed byte offset (matches apps/photo/src/lib/resumable.ts)
+    const statusRes = await putChunk(uploadUrl, null, `bytes */${total}`, () => undefined, opts.signal);
+    if (statusRes.status === 200 || statusRes.status === 201) {
+      opts.onProgress?.(100);
+      const parsed = JSON.parse(statusRes.body) as { id?: string };
+      if (!parsed?.id) throw new Error('Google Drive ไม่ส่งรหัสไฟล์กลับมา');
+      return { id: parsed.id };
+    }
+    if (statusRes.status === 404 || statusRes.status === 410) {
+      throw new Error('เซสชันอัปโหลด Google Drive หมดอายุ กรุณาลองอัปโหลดใหม่อีกครั้ง');
+    }
+    if (statusRes.status === 308) {
+      offset = nextOffsetFromRange(statusRes.range);
+    }
   }
 }

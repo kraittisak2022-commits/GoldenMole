@@ -24,7 +24,7 @@ const eqChain: {
   then: (resolve, reject) => Promise.resolve(listQueryResult()).then(resolve, reject),
 };
 const from = vi.fn((table: string) => {
-  if (table === 'fa_ledger_entries') return { upsert };
+  if (table === 'fa_ledger_entries') return { upsert, update };
   if (table === 'fa_reimbursements') {
     return {
       update,
@@ -563,5 +563,134 @@ describe('syncLedgerEntryToReimbursement & batch repay', () => {
     await expect(
       markReimbursementsRepaidBatch({ ids: [], method: 'cash' }),
     ).rejects.toThrow(/ไม่พบรายการ/);
+  });
+});
+
+describe('approveReimbursementsBatch and updateReimbursementCategory', () => {
+  beforeEach(() => {
+    maybeSingle.mockReset();
+    from.mockClear();
+    upsert.mockClear();
+    update.mockClear();
+    updateEq.mockClear();
+  });
+
+  it('approves multiple pending claims with per-item categories and rejects missing categories', async () => {
+    maybeSingle
+      .mockResolvedValueOnce({
+        data: {
+          id: 'reimb-p1',
+          date: '2026-12-01',
+          payer_name: 'น้าปุ้ม',
+          description: 'ข้อต่อ PE',
+          quantity: 3,
+          amount: 26,
+          status: 'approved',
+          approved_category_id: 'cat-oct-general',
+          ledger_entry_id: null,
+          approved_by: 'boss',
+        },
+        error: null,
+      })
+      .mockResolvedValueOnce({
+        data: {
+          id: 'reimb-p2',
+          date: '2026-12-01',
+          payer_name: 'น้าปุ้ม',
+          description: 'ยอยแทรค+ยอยยาง',
+          quantity: 6,
+          amount: 1449,
+          status: 'approved',
+          approved_category_id: 'cat-excavator-parts',
+          ledger_entry_id: null,
+          approved_by: 'boss',
+        },
+        error: null,
+      });
+
+    const { approveReimbursementsBatch } = await import('./reimbursements');
+    const results = await approveReimbursementsBatch({
+      items: [
+        {
+          reimbursement: {
+            id: 'reimb-p1',
+            date: '2026-12-01',
+            payerName: 'น้าปุ้ม',
+            description: 'ข้อต่อ PE',
+            quantity: 3,
+            amount: 26,
+            status: 'pending',
+          },
+          categoryId: 'cat-oct-general',
+        },
+        {
+          reimbursement: {
+            id: 'reimb-p2',
+            date: '2026-12-01',
+            payerName: 'น้าปุ้ม',
+            description: 'ยอยแทรค+ยอยยาง',
+            quantity: 6,
+            amount: 1449,
+            status: 'pending',
+          },
+          categoryId: 'cat-excavator-parts',
+        },
+      ],
+      approvedBy: 'boss',
+    });
+
+    expect(results).toHaveLength(2);
+    expect(results[0].approvedCategoryId).toBe('cat-oct-general');
+    expect(results[1].approvedCategoryId).toBe('cat-excavator-parts');
+
+    await expect(
+      approveReimbursementsBatch({
+        items: [
+          {
+            reimbursement: {
+              id: 'reimb-p3',
+              date: '2026-12-01',
+              payerName: 'น้าปุ้ม',
+              description: 'น็อต+โซ่',
+              quantity: 2,
+              amount: 100,
+              status: 'pending',
+            },
+            categoryId: '',
+          },
+        ],
+        approvedBy: 'boss',
+      }),
+    ).rejects.toThrow(/กรุณาเลือกหมวดหมู่/);
+  });
+
+  it('updates reimbursement category and syncs linked ledger entry category when present', async () => {
+    maybeSingle.mockResolvedValueOnce({
+      data: {
+        id: 'reimb-led-led-1',
+        date: '2026-10-15',
+        payer_name: 'ก้อปปี้',
+        description: 'ค่าน็อตและสกรู',
+        quantity: 2,
+        amount: 650,
+        status: 'approved',
+        approved_category_id: 'cat-food',
+        ledger_entry_id: 'led-1',
+      },
+      error: null,
+    });
+
+    const { updateReimbursementCategory } = await import('./reimbursements');
+    const updated = await updateReimbursementCategory({
+      id: 'reimb-led-led-1',
+      categoryId: 'cat-food',
+      ledgerEntryId: 'led-1',
+    });
+
+    expect(updated.approvedCategoryId).toBe('cat-food');
+    expect(from).toHaveBeenCalledWith('fa_reimbursements');
+    expect(from).toHaveBeenCalledWith('fa_ledger_entries');
+    expect(update).toHaveBeenCalledWith({ approved_category_id: 'cat-food' });
+    expect(update).toHaveBeenCalledWith({ category_id: 'cat-food' });
   });
 });

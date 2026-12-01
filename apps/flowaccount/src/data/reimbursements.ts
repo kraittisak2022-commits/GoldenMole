@@ -121,6 +121,62 @@ export async function approveReimbursement(input: {
   return map(data);
 }
 
+export async function approveReimbursementsBatch(input: {
+  items: Array<{ reimbursement: FaReimbursement; categoryId: string }>;
+  approvedBy: string;
+}): Promise<FaReimbursement[]> {
+  if (input.items.length === 0) {
+    throw new Error('ไม่พบรายการที่ต้องการอนุมัติ');
+  }
+  for (const item of input.items) {
+    if (item.reimbursement.status === 'approved') {
+      throw new Error('มีรายการที่ถูกอนุมัติไปแล้ว');
+    }
+    if (!item.categoryId.trim()) {
+      throw new Error('กรุณาเลือกหมวดหมู่ให้ครบทุกรายการ');
+    }
+  }
+  return Promise.all(
+    input.items.map((item) =>
+      approveReimbursement({
+        reimbursement: item.reimbursement,
+        categoryId: item.categoryId.trim(),
+        approvedBy: input.approvedBy,
+      }),
+    ),
+  );
+}
+
+export async function updateReimbursementCategory(input: {
+  id: string;
+  categoryId: string;
+  ledgerEntryId?: string | null;
+}): Promise<FaReimbursement> {
+  const categoryId = input.categoryId.trim();
+  if (!categoryId) {
+    throw new Error('กรุณาเลือกหมวดหมู่');
+  }
+
+  const { data, error } = await supabase
+    .from('fa_reimbursements')
+    .update({ approved_category_id: categoryId })
+    .eq('id', input.id)
+    .select('*')
+    .single();
+  if (error) throw new Error(error.message);
+
+  const ledgerId = input.ledgerEntryId ?? data.ledger_entry_id ?? null;
+  if (ledgerId) {
+    const { error: ledgerError } = await supabase
+      .from('fa_ledger_entries')
+      .update({ category_id: categoryId })
+      .eq('id', ledgerId);
+    if (ledgerError) throw new Error(ledgerError.message);
+  }
+
+  return map(data);
+}
+
 export async function rejectReimbursement(id: string): Promise<void> {
   const { error } = await supabase
     .from('fa_reimbursements')

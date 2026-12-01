@@ -7,7 +7,51 @@ const DRIVE_UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3';
 const FOLDER_MIME = 'application/vnd.google-apps.folder';
 
 export const LAND_DRIVE_ROOT_NAME = 'GoldenMole Land';
+export const REIMB_DRIVE_ROOT_NAME = 'GoldenMole Reimbursements';
 export const DRIVE_SCOPES = ['https://www.googleapis.com/auth/drive.file', 'openid', 'email'];
+
+const THAI_MONTHS = [
+  'มกราคม',
+  'กุมภาพันธ์',
+  'มีนาคม',
+  'เมษายน',
+  'พฤษภาคม',
+  'มิถุนายน',
+  'กรกฎาคม',
+  'สิงหาคม',
+  'กันยายน',
+  'ตุลาคม',
+  'พฤศจิกายน',
+  'ธันวาคม',
+] as const;
+
+function todayInBangkokIso(now = new Date()): string {
+  return new Date(now.getTime() + 7 * 3600_000).toISOString().slice(0, 10);
+}
+
+/** Matches apps/photo (photo.goldenmole.pro) Buddhist-year / Thai-month folder convention. */
+export function buildThaiYearMonthFolderParts(dateStr?: string): {
+  yearKey: string;
+  yearName: string;
+  monthKey: string;
+  monthName: string;
+} {
+  const clean = typeof dateStr === 'string' ? dateStr.trim() : '';
+  const match = /^(\d{4})-(\d{2})(?:-\d{2})?$/.exec(clean);
+  const effective = match ? clean : todayInBangkokIso();
+  const effMatch = /^(\d{4})-(\d{2})/.exec(effective);
+  const year = effMatch ? Number(effMatch[1]) : new Date().getUTCFullYear();
+  const rawMonth = effMatch ? Number(effMatch[2]) : new Date().getUTCMonth() + 1;
+  const month = rawMonth >= 1 && rawMonth <= 12 ? rawMonth : 1;
+  const be = String(year + 543);
+  const mm = String(month).padStart(2, '0');
+  return {
+    yearKey: be,
+    yearName: be,
+    monthKey: `${be}/${mm}`,
+    monthName: `${mm}-${THAI_MONTHS[month - 1]}`,
+  };
+}
 export const MAX_SERVER_UPLOAD_BYTES = 50 * 1024 * 1024;
 export const ALLOWED_SERVER_MIMES = new Set([
   'application/pdf',
@@ -243,6 +287,32 @@ export async function requireFlowAccountAdmin(
   return { id: row.id, username: row.username, role: row.role };
 }
 
+export async function requireActiveClaimPayer(
+  shareToken: string,
+): Promise<{ id: string; name: string }> {
+  const token = shareToken.trim();
+  if (!token) {
+    throw new DriveApiError('invalid_claim_token', 401, 'ลิงก์ไม่ถูกต้องหรือถูกปิดใช้งาน');
+  }
+  if (isMockDriveMode()) {
+    return { id: 'mock-payer', name: 'ผู้สำรองจ่าย (ทดสอบ)' };
+  }
+
+  const { data, error } = await adminDb()
+    .from('fa_reimb_payers')
+    .select('id, name, inactive')
+    .eq('share_token', token)
+    .eq('inactive', false)
+    .maybeSingle();
+
+  if (error || !data) {
+    throw new DriveApiError('invalid_claim_token', 401, 'ลิงก์ไม่ถูกต้องหรือถูกปิดใช้งาน');
+  }
+
+  const row = data as { id: string; name: string };
+  return { id: row.id, name: row.name };
+}
+
 export function buildGoogleConsentUrl(request: Request, state: string): string {
   const cfg = getDriveServerConfig();
   if (!cfg.googleClientId) {
@@ -436,6 +506,7 @@ async function ensureCachedFolder(
   pathKey: string,
   folderName: string,
   parentId?: string,
+  opts: { shareOnCreate?: boolean } = {},
 ): Promise<string> {
   const { data: existing } = await adminDb()
     .from('ph_drive_folders')
@@ -447,14 +518,28 @@ async function ensureCachedFolder(
   if (existingId) return existingId;
 
   const created = await createDriveFolder(folderName, parentId);
-  const { error } = await adminDb()
+  const { data: inserted, error } = await adminDb()
     .from('ph_drive_folders')
-    .upsert({ path_key: pathKey, folder_id: created }, { onConflict: 'path_key' });
+    .upsert({ path_key: pathKey, folder_id: created }, { onConflict: 'path_key', ignoreDuplicates: true })
+    .select('folder_id');
   if (error) {
     // Table ph_drive_folders might not exist yet; still return the created folder cleanly
     console.warn('ph_drive_folders cache skipped:', error.message);
+    if (opts.shareOnCreate) await shareWithAnyoneReader(created);
+    return created;
   }
-  return created;
+  if (Array.isArray(inserted) && inserted.length > 0) {
+    if (opts.shareOnCreate) await shareWithAnyoneReader(created);
+    return created;
+  }
+  // Another concurrent upload won the race (same pattern as apps/photo/api/_lib/drive.ts)
+  await trashServerDriveFile(created).catch(() => undefined);
+  const { data: winner } = await adminDb()
+    .from('ph_drive_folders')
+    .select('folder_id')
+    .eq('path_key', pathKey)
+    .maybeSingle();
+  return (winner as { folder_id?: string } | null)?.folder_id ?? created;
 }
 
 function sanitizeSegment(raw: string, fallback: string): string {
@@ -494,6 +579,79 @@ export async function ensureLandDealDriveFolder(
     }
     throw err;
   }
+}
+
+const isDriveNotFound = (err: unknown): boolean =>
+  err instanceof DriveApiError && err.code === 'not_found';
+
+/**
+ * 2-stage folder cache recovery (mirrors apps/photo/api/_lib/drive.ts monthFolderForRoot):
+ * First clears child keys on 404 (preserving root so sibling folders stay linked);
+ * only clears rootKey if the rebuilt child attempt still hits 404.
+ */
+export async function runWithFolderCacheRecovery<T>(args: {
+  childKeys: string[];
+  rootKey: string;
+  deleteCacheKeys: (keys: string[]) => Promise<void>;
+  resolveFolder: () => Promise<string>;
+  operation: (folderId: string) => Promise<T>;
+}): Promise<T> {
+  try {
+    return await args.operation(await args.resolveFolder());
+  } catch (err) {
+    if (!isDriveNotFound(err)) throw err;
+  }
+
+  await args.deleteCacheKeys(args.childKeys);
+  try {
+    return await args.operation(await args.resolveFolder());
+  } catch (err) {
+    if (!isDriveNotFound(err)) throw err;
+  }
+
+  await args.deleteCacheKeys([args.rootKey]);
+  return args.operation(await args.resolveFolder());
+}
+
+/**
+ * `GoldenMole Reimbursements / <พ.ศ.> / <MM-เดือน> / <ชื่อผู้สำรองจ่าย>`
+ * Matches photo.goldenmole.pro folder structure, shares the payer folder as anyone-with-link reader,
+ * and self-heals stale ph_drive_folders cache if Drive returns 404 during `operation`.
+ */
+export async function withReimbursementDriveFolder<T>(
+  payerName: string,
+  dateStr: string | undefined,
+  operation: (folderId: string) => Promise<T>,
+): Promise<T> {
+  const cleanPayer = sanitizeSegment(payerName, 'ผู้สำรองจ่าย');
+  const { yearKey, yearName, monthKey, monthName } = buildThaiYearMonthFolderParts(dateStr);
+
+  const rootKey = 'reimb/root';
+  const fullYearKey = `reimb/${yearKey}`;
+  const fullMonthKey = `reimb/${monthKey}`;
+  const payerKey = `reimb/${monthKey}/${cleanPayer}`;
+
+  return runWithFolderCacheRecovery({
+    childKeys: [payerKey, fullMonthKey, fullYearKey],
+    rootKey,
+    deleteCacheKeys: async (keys) => {
+      await adminDb().from('ph_drive_folders').delete().in('path_key', keys);
+    },
+    resolveFolder: async () => {
+      const rootId = await ensureCachedFolder(rootKey, REIMB_DRIVE_ROOT_NAME);
+      const yearId = await ensureCachedFolder(fullYearKey, yearName, rootId);
+      const monthId = await ensureCachedFolder(fullMonthKey, monthName, yearId);
+      return ensureCachedFolder(payerKey, cleanPayer, monthId, { shareOnCreate: true });
+    },
+    operation,
+  });
+}
+
+export async function ensureReimbursementDriveFolder(
+  payerName: string,
+  dateStr?: string,
+): Promise<string> {
+  return withReimbursementDriveFolder(payerName, dateStr, async (folderId) => folderId);
 }
 
 export async function startServerResumableUpload(args: {

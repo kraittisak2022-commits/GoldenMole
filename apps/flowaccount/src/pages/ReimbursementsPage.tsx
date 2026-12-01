@@ -1,9 +1,11 @@
-import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronDown, ChevronRight, Paperclip } from 'lucide-react';
 import { listCategories } from '../data/categories';
 import { listPayers, payerClaimUrl, savePayer, setPayerInactive } from '../data/payers';
 import { uploadReimbProof } from '../data/reimbProof';
 import {
   approveReimbursement,
+  approveReimbursementsBatch,
   attachRepaymentProof,
   buildPayerSummaries,
   isCashRepayment,
@@ -13,11 +15,17 @@ import {
   markReimbursementsRepaidBatch,
   rejectReimbursement,
   saveReimbursementBatch,
+  updateReimbursementCategory,
 } from '../data/reimbursements';
 import { formatThaiShortDate } from '../lib/ledgerMonth';
+import {
+  parseReceiptAttachments,
+  type ReimbursementReceipt,
+} from '../lib/reimbursementReceipts';
 import type { FaCategory, FaReimbPayer, FaReimbursement } from '../types';
 import { formatMoney } from '../types';
 import { useAuth } from '../auth/AuthProvider';
+import ReceiptGalleryModal from '../components/ReceiptGalleryModal';
 import Button from '../components/ui/Button';
 import Card from '../components/ui/Card';
 import DataTable, { Column } from '../components/ui/DataTable';
@@ -36,11 +44,20 @@ type RepayTarget =
   | { mode: 'single'; row: FaReimbursement }
   | { mode: 'batch'; payerName: string; rows: FaReimbursement[]; total: number };
 
+type BatchApproveTarget = {
+  groupKey: string;
+  payerName: string;
+  rows: FaReimbursement[];
+  total: number;
+};
+
 type GroupedClaims = {
   key: string;
   name: string;
   rows: FaReimbursement[];
   total: number;
+  pendingRows: FaReimbursement[];
+  pendingTotal: number;
   unpaidApprovedRows: FaReimbursement[];
   unpaidApprovedTotal: number;
 };
@@ -54,11 +71,17 @@ function groupClaimsByPayer(items: FaReimbursement[]): GroupedClaims[] {
       name: row.payerName,
       rows: [],
       total: 0,
+      pendingRows: [],
+      pendingTotal: 0,
       unpaidApprovedRows: [],
       unpaidApprovedTotal: 0,
     };
     group.rows.push(row);
     group.total += row.amount;
+    if (row.status === 'pending') {
+      group.pendingRows.push(row);
+      group.pendingTotal += row.amount;
+    }
     if (row.status === 'approved' && !isReimbursementMovedToLedger(row)) {
       group.unpaidApprovedRows.push(row);
       group.unpaidApprovedTotal += row.amount;
@@ -73,6 +96,7 @@ function groupClaimsByPayer(items: FaReimbursement[]): GroupedClaims[] {
       return {
         ...g,
         rows: sortedRows,
+        pendingRows: sortedRows.filter((row) => row.status === 'pending'),
         unpaidApprovedRows: sortedRows.filter(
           (row) => row.status === 'approved' && !isReimbursementMovedToLedger(row),
         ),
@@ -87,6 +111,8 @@ export default function ReimbursementsPage() {
   const [payers, setPayers] = useState<FaReimbPayer[]>([]);
   const [allCategories, setAllCategories] = useState<FaCategory[]>([]);
   const [listTab, setListTab] = useState<'unpaid' | 'repaid'>('unpaid');
+  const [selectedGroupKey, setSelectedGroupKey] = useState<string | null>(null);
+  const claimsSectionRef = useRef<HTMLDivElement | null>(null);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [loading, setLoading] = useState(true);
@@ -94,8 +120,19 @@ export default function ReimbursementsPage() {
   const [createOpen, setCreateOpen] = useState(false);
   const [payerOpen, setPayerOpen] = useState(false);
   const [approveOpen, setApproveOpen] = useState(false);
+  const [batchApproveTarget, setBatchApproveTarget] = useState<BatchApproveTarget | null>(null);
+  const [batchModalCategories, setBatchModalCategories] = useState<Record<string, string>>({});
+  const [batchModalDefaultCat, setBatchModalDefaultCat] = useState('');
+  const [pendingCategoryById, setPendingCategoryById] = useState<Record<string, string>>({});
+  const [groupBatchCategoryByKey, setGroupBatchCategoryByKey] = useState<Record<string, string>>({});
+  const [approveBusy, setApproveBusy] = useState(false);
+  const [rowBusyIds, setRowBusyIds] = useState<Record<string, boolean>>({});
   const [repayTarget, setRepayTarget] = useState<RepayTarget | null>(null);
   const [selected, setSelected] = useState<FaReimbursement | null>(null);
+  const [receiptViewer, setReceiptViewer] = useState<{
+    title: string;
+    receipts: ReimbursementReceipt[];
+  } | null>(null);
   const [categoryId, setCategoryId] = useState('');
   const [proofBusy, setProofBusy] = useState(false);
 
@@ -104,8 +141,8 @@ export default function ReimbursementsPage() {
   const [items, setItems] = useState<LineItem[]>([{ description: '', quantity: 1, amount: '' }]);
   const [newPayerName, setNewPayerName] = useState('');
 
-  const reload = useCallback(async () => {
-    setLoading(true);
+  const reload = useCallback(async (opts?: { silent?: boolean }) => {
+    if (!opts?.silent) setLoading(true);
     setError('');
     try {
       const [r, c, p] = await Promise.all([
@@ -120,7 +157,7 @@ export default function ReimbursementsPage() {
     } catch (err) {
       setError(err instanceof Error ? err.message : 'โหลดไม่สำเร็จ');
     } finally {
-      setLoading(false);
+      if (!opts?.silent) setLoading(false);
     }
   }, []);
 
@@ -146,6 +183,20 @@ export default function ReimbursementsPage() {
   const unpaidGroups = useMemo(() => groupClaimsByPayer(unpaidRows), [unpaidRows]);
   const repaidGroups = useMemo(() => groupClaimsByPayer(repaidRows), [repaidRows]);
   const visibleGroups = listTab === 'unpaid' ? unpaidGroups : repaidGroups;
+  const selectedGroup = useMemo(
+    () => visibleGroups.find((g) => g.key === selectedGroupKey) || null,
+    [visibleGroups, selectedGroupKey],
+  );
+  const jumpToPayer = (targetPayerId: string | null | undefined, targetPayerName: string) => {
+    const key = targetPayerId || `name:${targetPayerName}`;
+    if (unpaidGroups.some((g) => g.key === key)) {
+      setListTab('unpaid');
+    } else if (repaidGroups.some((g) => g.key === key)) {
+      setListTab('repaid');
+    }
+    setSelectedGroupKey(key);
+    claimsSectionRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+  };
   const itemsTotal = useMemo(
     () => items.reduce((s, item) => s + (typeof item.amount === 'number' ? item.amount : 0), 0),
     [items],
@@ -209,7 +260,105 @@ export default function ReimbursementsPage() {
     }
   };
 
+  const approvedByName = user?.username || user?.displayName || 'admin';
+
+  const setPendingRowCategory = (rowId: string, nextCatId: string) => {
+    setPendingCategoryById((prev) => {
+      const next = { ...prev };
+      if (nextCatId) next[rowId] = nextCatId;
+      else delete next[rowId];
+      return next;
+    });
+  };
+
+  const applyGroupBatchCategory = (group: GroupedClaims, nextCatId: string) => {
+    setGroupBatchCategoryByKey((prev) => {
+      const next = { ...prev };
+      if (nextCatId) next[group.key] = nextCatId;
+      else delete next[group.key];
+      return next;
+    });
+    if (!nextCatId) return;
+    setPendingCategoryById((prev) => {
+      const next = { ...prev };
+      for (const row of group.pendingRows) {
+        next[row.id] = nextCatId;
+      }
+      return next;
+    });
+  };
+
+  const approveSingleInline = async (row: FaReimbursement, chosenCatId: string) => {
+    setRowBusyIds((prev) => ({ ...prev, [row.id]: true }));
+    setError('');
+    try {
+      await approveReimbursement({
+        reimbursement: row,
+        categoryId: chosenCatId,
+        approvedBy: approvedByName,
+      });
+      setPendingCategoryById((prev) => {
+        const next = { ...prev };
+        delete next[row.id];
+        return next;
+      });
+      const catName = categoryMap.get(chosenCatId)?.name;
+      setMessage(
+        catName
+          ? `อนุมัติ "${row.description}" (${catName}) แล้ว — เมื่อบันทึกจ่ายคืน ระบบจะย้ายไปรายรับ-รายจ่ายตามวันที่บันทึก`
+          : 'อนุมัติแล้ว — เมื่อแนบสลิปจ่ายคืน ระบบจะย้ายไปรายรับ-รายจ่ายตามวันที่บันทึก',
+      );
+      await reload({ silent: true });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'อนุมัติไม่สำเร็จ');
+    } finally {
+      setRowBusyIds((prev) => {
+        const next = { ...prev };
+        delete next[row.id];
+        return next;
+      });
+    }
+  };
+
+  const changeApprovedRowCategory = async (row: FaReimbursement, nextCatId: string) => {
+    if (!nextCatId || nextCatId === row.approvedCategoryId) return;
+    const prevCatId = row.approvedCategoryId ?? null;
+    setRowBusyIds((prev) => ({ ...prev, [row.id]: true }));
+    setError('');
+    setRows((prev) =>
+      prev.map((item) => (item.id === row.id ? { ...item, approvedCategoryId: nextCatId } : item)),
+    );
+    try {
+      await updateReimbursementCategory({
+        id: row.id,
+        categoryId: nextCatId,
+        ledgerEntryId: row.ledgerEntryId,
+      });
+      const catName = categoryMap.get(nextCatId)?.name || nextCatId;
+      setMessage(`เปลี่ยนหมวดหมู่ "${row.description}" เป็น ${catName} แล้ว`);
+      await reload({ silent: true });
+    } catch (err) {
+      setRows((prev) =>
+        prev.map((item) =>
+          item.id === row.id ? { ...item, approvedCategoryId: prevCatId } : item,
+        ),
+      );
+      setError(err instanceof Error ? err.message : 'เปลี่ยนหมวดหมู่ไม่สำเร็จ');
+    } finally {
+      setRowBusyIds((prev) => {
+        const next = { ...prev };
+        delete next[row.id];
+        return next;
+      });
+    }
+  };
+
   const openApprove = (row: FaReimbursement) => {
+    const inlineCat = pendingCategoryById[row.id];
+    if (inlineCat) {
+      void approveSingleInline(row, inlineCat);
+      return;
+    }
     setSelected(row);
     setCategoryId(categories[0]?.id || '');
     setApproveOpen(true);
@@ -218,18 +367,95 @@ export default function ReimbursementsPage() {
   const submitApprove = async (e: FormEvent) => {
     e.preventDefault();
     if (!selected || !categoryId) return;
+    setApproveBusy(true);
+    setError('');
     try {
       await approveReimbursement({
         reimbursement: selected,
         categoryId,
-        approvedBy: user?.username || user?.displayName || 'admin',
+        approvedBy: approvedByName,
       });
       setApproveOpen(false);
       setSelected(null);
       setMessage('อนุมัติแล้ว — เมื่อแนบสลิปจ่ายคืน ระบบจะย้ายไปรายรับ-รายจ่ายตามวันที่บันทึก');
-      await reload();
+      await reload({ silent: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'อนุมัติไม่สำเร็จ');
+    } finally {
+      setApproveBusy(false);
+    }
+  };
+
+  const openBatchApprove = (group: GroupedClaims) => {
+    if (group.pendingRows.length === 0) return;
+    const fallbackGroupCat = groupBatchCategoryByKey[group.key] || '';
+    const initialMap: Record<string, string> = {};
+    for (const row of group.pendingRows) {
+      initialMap[row.id] = pendingCategoryById[row.id] || fallbackGroupCat;
+    }
+    const chosenSet = new Set(Object.values(initialMap).filter(Boolean));
+    const allMatchSame =
+      chosenSet.size === 1 && Object.values(initialMap).every((val) => Boolean(val));
+    setBatchModalCategories(initialMap);
+    setBatchModalDefaultCat(allMatchSame ? [...chosenSet][0] : fallbackGroupCat);
+    setBatchApproveTarget({
+      groupKey: group.key,
+      payerName: group.name,
+      rows: group.pendingRows,
+      total: group.pendingTotal,
+    });
+  };
+
+  const applyBatchModalDefaultCategory = (nextCatId: string) => {
+    setBatchModalDefaultCat(nextCatId);
+    if (!batchApproveTarget || !nextCatId) return;
+    setBatchModalCategories((prev) => {
+      const next = { ...prev };
+      for (const row of batchApproveTarget.rows) {
+        next[row.id] = nextCatId;
+      }
+      return next;
+    });
+  };
+
+  const submitBatchApprove = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!batchApproveTarget) return;
+    const missing = batchApproveTarget.rows.filter((r) => !batchModalCategories[r.id]);
+    if (missing.length > 0) {
+      setError(`กรุณาเลือกหมวดหมู่ให้ครบอีก ${missing.length} รายการ`);
+      return;
+    }
+    setApproveBusy(true);
+    setError('');
+    try {
+      await approveReimbursementsBatch({
+        items: batchApproveTarget.rows.map((r) => ({
+          reimbursement: r,
+          categoryId: batchModalCategories[r.id],
+        })),
+        approvedBy: approvedByName,
+      });
+      const approvedIds = new Set(batchApproveTarget.rows.map((r) => r.id));
+      setPendingCategoryById((prev) => {
+        const next = { ...prev };
+        for (const id of approvedIds) delete next[id];
+        return next;
+      });
+      setGroupBatchCategoryByKey((prev) => {
+        const next = { ...prev };
+        delete next[batchApproveTarget.groupKey];
+        return next;
+      });
+      setMessage(
+        `อนุมัติครบ ${batchApproveTarget.rows.length} รายการของ ${batchApproveTarget.payerName} แล้ว (รวม ${formatMoney(batchApproveTarget.total)} บาท)`,
+      );
+      setBatchApproveTarget(null);
+      await reload({ silent: true });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'อนุมัติทั้งหมดไม่สำเร็จ');
+    } finally {
+      setApproveBusy(false);
     }
   };
 
@@ -267,7 +493,7 @@ export default function ReimbursementsPage() {
         );
       }
       setRepayTarget(null);
-      await reload();
+      await reload({ silent: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'อัปโหลดไม่สำเร็จ');
     } finally {
@@ -297,7 +523,7 @@ export default function ReimbursementsPage() {
         );
       }
       setRepayTarget(null);
-      await reload();
+      await reload({ silent: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'บันทึกไม่สำเร็จ');
     } finally {
@@ -306,7 +532,19 @@ export default function ReimbursementsPage() {
   };
 
   const summaryColumns: Column<(typeof summaries)[number]>[] = [
-    { key: 'name', header: 'ผู้สำรองจ่าย', render: (r) => r.payerName },
+    {
+      key: 'name',
+      header: 'ผู้สำรองจ่าย',
+      render: (r) => (
+        <button
+          type="button"
+          onClick={() => jumpToPayer(r.payerId, r.payerName)}
+          className="cursor-pointer font-medium text-accent hover:underline"
+        >
+          {r.payerName}
+        </button>
+      ),
+    },
     {
       key: 'total',
       header: 'จ่ายไปแล้ว',
@@ -351,14 +589,66 @@ export default function ReimbursementsPage() {
       key: 'cat',
       header: 'หมวดหมู่',
       className: 'whitespace-nowrap',
-      render: (r) =>
-        r.approvedCategoryId ? (
+      render: (r) => {
+        if (listTab === 'unpaid' && r.status === 'pending') {
+          const chosenId = pendingCategoryById[r.id] || '';
+          return (
+            <select
+              value={chosenId}
+              disabled={Boolean(rowBusyIds[r.id]) || approveBusy}
+              onChange={(e) => setPendingRowCategory(r.id, e.target.value)}
+              aria-label={`หมวดหมู่ ${r.description}`}
+              className={`h-8 max-w-[11rem] rounded border px-2 text-xs transition-colors focus:border-accent focus:bg-white focus:outline-none ${
+                chosenId
+                  ? 'border-sky-200 bg-sky-50/70 font-medium text-ink'
+                  : 'border-border bg-white text-muted hover:border-sky-300'
+              }`}
+            >
+              <option value="">— เลือกหมวดหมู่ —</option>
+              {categories.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          );
+        }
+
+        if (listTab === 'unpaid' && r.status === 'approved' && !isReimbursementMovedToLedger(r)) {
+          const currentId = r.approvedCategoryId || '';
+          const hasCurrentInList = categories.some((c) => c.id === currentId);
+          const fallbackName = currentId
+            ? categoryMap.get(currentId)?.name || currentId
+            : '';
+          return (
+            <select
+              value={currentId}
+              disabled={Boolean(rowBusyIds[r.id]) || approveBusy}
+              onChange={(e) => void changeApprovedRowCategory(r, e.target.value)}
+              aria-label={`หมวดหมู่ ${r.description}`}
+              className="h-8 max-w-[11rem] rounded border border-border bg-white px-2 text-xs text-ink transition-colors hover:border-sky-300 focus:border-accent focus:outline-none"
+            >
+              {!currentId ? <option value="">— เลือกหมวดหมู่ —</option> : null}
+              {currentId && !hasCurrentInList ? (
+                <option value={currentId}>{fallbackName}</option>
+              ) : null}
+              {categories.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          );
+        }
+
+        return r.approvedCategoryId ? (
           <span className="text-xs text-muted">
             {categoryMap.get(r.approvedCategoryId)?.name || r.approvedCategoryId}
           </span>
         ) : (
           <span className="text-xs text-muted">—</span>
-        ),
+        );
+      },
     },
     {
       key: 'qty',
@@ -371,6 +661,25 @@ export default function ReimbursementsPage() {
       header: 'ราคา (บาท)',
       className: 'text-right tabular-nums',
       render: (r) => formatMoney(r.amount),
+    },
+    {
+      key: 'receipt',
+      header: 'ใบเสร็จ',
+      className: 'whitespace-nowrap',
+      render: (r) => {
+        const receipts = parseReceiptAttachments(r.receiptUrl);
+        if (receipts.length === 0) return <span className="text-xs text-muted">—</span>;
+        return (
+          <button
+            type="button"
+            onClick={() => setReceiptViewer({ title: r.description || 'ใบเสร็จ', receipts })}
+            className="inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-full border border-sky-200 bg-sky-50 px-2.5 py-1 text-xs font-medium text-sky-800 transition-colors hover:bg-sky-100"
+          >
+            <Paperclip size={12} aria-hidden />
+            <span>ดูใบเสร็จ ({receipts.length})</span>
+          </button>
+        );
+      },
     },
     {
       key: 'status',
@@ -409,13 +718,18 @@ export default function ReimbursementsPage() {
               <div className="flex flex-wrap justify-end gap-2">
                 {r.status === 'pending' ? (
                   <>
-                    <Button className="min-h-9" onClick={() => openApprove(r)}>
+                    <Button
+                      className="min-h-9"
+                      disabled={Boolean(rowBusyIds[r.id]) || approveBusy}
+                      onClick={() => openApprove(r)}
+                    >
                       อนุมัติ
                     </Button>
                     <Button
                       variant="ghost"
                       className="min-h-9"
-                      onClick={() => void rejectReimbursement(r.id).then(reload)}
+                      disabled={Boolean(rowBusyIds[r.id]) || approveBusy}
+                      onClick={() => void rejectReimbursement(r.id).then(() => reload({ silent: true }))}
                     >
                       ปฏิเสธ
                     </Button>
@@ -492,7 +806,7 @@ export default function ReimbursementsPage() {
                       <Button
                         variant="ghost"
                         className="min-h-9 text-destructive"
-                        onClick={() => void setPayerInactive(p.id).then(reload)}
+                        onClick={() => void setPayerInactive(p.id).then(() => reload())}
                       >
                         ปิดใช้
                       </Button>
@@ -503,14 +817,14 @@ export default function ReimbursementsPage() {
             </ul>
           </Card>
 
-          <div className="space-y-4">
+          <div ref={claimsSectionRef} className="space-y-4">
             <div className="flex flex-wrap items-end justify-between gap-3">
               <div>
                 <h3 className="text-sm font-medium text-ink">รายการเบิกแยกตามชื่อ</h3>
                 <p className="mt-1 text-xs text-muted">
                   {listTab === 'unpaid'
-                    ? 'แสดงรายการที่ยังไม่จ่ายคืน (รวมรายการที่ระบุผู้จ่ายจากหน้ารายรับ-รายจ่าย) · จ่ายคืนรายรายการหรือจ่ายคืนทั้งหมดได้'
-                    : 'ประวัติรายการที่จ่ายคืนเรียบร้อยแล้ว แยกตามผู้สำรองจ่าย'}
+                    ? 'คลิกที่ชื่อผู้สำรองจ่ายเพื่อเปิดดูรายการค้างจ่ายคืน · อนุมัติและจ่ายคืนรายรายการหรือทั้งหมดได้'
+                    : 'คลิกที่ชื่อผู้สำรองจ่ายเพื่อเปิดดูประวัติรายการที่จ่ายคืนเรียบร้อยแล้ว'}
                 </p>
               </div>
               <div
@@ -527,7 +841,10 @@ export default function ReimbursementsPage() {
                       ? 'bg-ink text-white'
                       : 'text-muted hover:text-ink'
                   }`}
-                  onClick={() => setListTab('unpaid')}
+                  onClick={() => {
+                    setListTab('unpaid');
+                    setSelectedGroupKey(null);
+                  }}
                 >
                   ยังไม่จ่ายคืน ({unpaidRows.length})
                 </button>
@@ -540,7 +857,10 @@ export default function ReimbursementsPage() {
                       ? 'bg-ink text-white'
                       : 'text-muted hover:text-ink'
                   }`}
-                  onClick={() => setListTab('repaid')}
+                  onClick={() => {
+                    setListTab('repaid');
+                    setSelectedGroupKey(null);
+                  }}
                 >
                   จ่ายคืนแล้ว ({repaidRows.length})
                 </button>
@@ -553,38 +873,127 @@ export default function ReimbursementsPage() {
                 </p>
               </Card>
             ) : (
-              visibleGroups.map((group) => (
-                <Card key={group.key} className="overflow-hidden p-0">
-                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-slate-50 px-4 py-3">
-                    <div>
-                      <h4 className="text-base font-semibold text-ink">{group.name}</h4>
-                      <p className="text-xs text-muted">{group.rows.length} รายการ</p>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-3">
-                      <p className="text-sm tabular-nums text-muted">
-                        รวม{' '}
-                        <span className="font-semibold text-ink">{formatMoney(group.total)}</span> บาท
-                      </p>
-                      {listTab === 'unpaid' && group.unpaidApprovedRows.length > 0 ? (
+              <>
+                <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                  {visibleGroups.map((group) => {
+                    const isSelected = selectedGroup?.key === group.key;
+                    return (
+                      <button
+                        key={group.key}
+                        type="button"
+                        aria-pressed={isSelected}
+                        onClick={() =>
+                          setSelectedGroupKey((prev) => (prev === group.key ? null : group.key))
+                        }
+                        className={`flex min-h-14 w-full cursor-pointer items-center justify-between gap-3 rounded-DEFAULT border px-4 py-3 text-left transition-colors ${
+                          isSelected
+                            ? 'border-accent bg-sky-50/70 ring-1 ring-accent'
+                            : 'border-border bg-white hover:border-slate-300 hover:bg-slate-50/70'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <p className="truncate text-sm font-semibold text-ink">{group.name}</p>
+                            {listTab === 'unpaid' && group.pendingRows.length > 0 ? (
+                              <span className="shrink-0 rounded-full border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-800">
+                                รออนุมัติ {group.pendingRows.length}
+                              </span>
+                            ) : null}
+                          </div>
+                          <p className="mt-0.5 text-xs text-muted">{group.rows.length} รายการ</p>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-2">
+                          <span className="text-sm font-semibold tabular-nums text-ink">
+                            {formatMoney(group.total)} บาท
+                          </span>
+                          {isSelected ? (
+                            <ChevronDown size={16} className="text-accent" aria-hidden />
+                          ) : (
+                            <ChevronRight size={16} className="text-muted" aria-hidden />
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {selectedGroup ? (
+                  <Card key={selectedGroup.key} className="overflow-hidden p-0">
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-slate-50 px-4 py-3">
+                      <div>
+                        <h4 className="text-base font-semibold text-ink">{selectedGroup.name}</h4>
+                        <p className="text-xs text-muted">{selectedGroup.rows.length} รายการ</p>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-end gap-2.5">
+                        <p className="text-sm tabular-nums text-muted">
+                          รวม{' '}
+                          <span className="font-semibold text-ink">
+                            {formatMoney(selectedGroup.total)}
+                          </span>{' '}
+                          บาท
+                        </p>
+                        {listTab === 'unpaid' && selectedGroup.pendingRows.length > 0 ? (
+                          <>
+                            <select
+                              value={groupBatchCategoryByKey[selectedGroup.key] || ''}
+                              disabled={approveBusy}
+                              onChange={(e) =>
+                                applyGroupBatchCategory(selectedGroup, e.target.value)
+                              }
+                              aria-label={`เลือกหมวดหมู่ทั้งหมดสำหรับ ${selectedGroup.name}`}
+                              className="h-9 max-w-[14rem] rounded-DEFAULT border border-border bg-white px-2.5 text-xs text-ink transition-colors hover:border-sky-300 focus:border-accent focus:outline-none"
+                            >
+                              <option value="">เลือกหมวดหมู่รายรับ-รายจ่าย…</option>
+                              {categories.map((c) => (
+                                <option key={c.id} value={c.id}>
+                                  {c.name}
+                                </option>
+                              ))}
+                            </select>
+                            <Button
+                              className="min-h-9"
+                              disabled={approveBusy}
+                              onClick={() => openBatchApprove(selectedGroup)}
+                            >
+                              อนุมัติทั้งหมด ({selectedGroup.pendingRows.length} รายการ ·{' '}
+                              {formatMoney(selectedGroup.pendingTotal)} บาท)
+                            </Button>
+                          </>
+                        ) : null}
+                        {listTab === 'unpaid' && selectedGroup.unpaidApprovedRows.length > 0 ? (
+                          <Button
+                            className="min-h-9"
+                            variant={selectedGroup.pendingRows.length > 0 ? 'secondary' : 'primary'}
+                            onClick={() =>
+                              openBatchRepay(
+                                selectedGroup.name,
+                                selectedGroup.unpaidApprovedRows,
+                                selectedGroup.unpaidApprovedTotal,
+                              )
+                            }
+                          >
+                            บันทึกจ่ายคืนทั้งหมด ({selectedGroup.unpaidApprovedRows.length} รายการ ·{' '}
+                            {formatMoney(selectedGroup.unpaidApprovedTotal)} บาท)
+                          </Button>
+                        ) : null}
                         <Button
-                          className="min-h-9"
-                          onClick={() =>
-                            openBatchRepay(
-                              group.name,
-                              group.unpaidApprovedRows,
-                              group.unpaidApprovedTotal,
-                            )
-                          }
+                          type="button"
+                          variant="ghost"
+                          className="min-h-9 px-2 text-xs text-muted"
+                          onClick={() => setSelectedGroupKey(null)}
                         >
-                          บันทึกจ่ายคืนทั้งหมด ({group.unpaidApprovedRows.length} รายการ ·{' '}
-                          {formatMoney(group.unpaidApprovedTotal)} บาท)
+                          ซ่อนรายการ
                         </Button>
-                      ) : null}
+                      </div>
                     </div>
-                  </div>
-                  <DataTable columns={columns} rows={group.rows} rowKey={(r) => r.id} />
-                </Card>
-              ))
+                    <DataTable columns={columns} rows={selectedGroup.rows} rowKey={(r) => r.id} />
+                  </Card>
+                ) : (
+                  <Card className="p-4 text-center text-sm text-muted">
+                    คลิกชื่อด้านบนเพื่อดูรายการเบิกของคนนั้น
+                  </Card>
+                )}
+              </>
             )}
           </div>
         </>
@@ -723,14 +1132,14 @@ export default function ReimbursementsPage() {
       <Modal
         open={approveOpen}
         title="อนุมัติการเบิกเงิน"
-        onClose={() => setApproveOpen(false)}
+        onClose={() => !approveBusy && setApproveOpen(false)}
         footer={
           <>
-            <Button variant="secondary" onClick={() => setApproveOpen(false)}>
+            <Button variant="secondary" disabled={approveBusy} onClick={() => setApproveOpen(false)}>
               ยกเลิก
             </Button>
-            <Button type="submit" form="approve-form">
-              ยืนยันอนุมัติ
+            <Button type="submit" form="approve-form" disabled={approveBusy}>
+              {approveBusy ? 'กำลังอนุมัติ…' : 'ยืนยันอนุมัติ'}
             </Button>
           </>
         }
@@ -739,7 +1148,7 @@ export default function ReimbursementsPage() {
           <p className="text-sm text-muted">
             {selected?.payerName} — {selected?.description} ({formatMoney(selected?.amount || 0)} บาท)
           </p>
-          <Field id="a-cat" label="หมวดหมู่บัญชี">
+          <Field id="a-cat" label="หมวดหมู่รายรับ-รายจ่าย">
             <Select id="a-cat" value={categoryId} onChange={(e) => setCategoryId(e.target.value)} required>
               {categories.map((c) => (
                 <option key={c.id} value={c.id}>
@@ -750,6 +1159,132 @@ export default function ReimbursementsPage() {
           </Field>
         </form>
       </Modal>
+
+      {(() => {
+        const missingCount = batchApproveTarget
+          ? batchApproveTarget.rows.filter((r) => !batchModalCategories[r.id]).length
+          : 0;
+        return (
+          <Modal
+            open={batchApproveTarget !== null}
+            size="lg"
+            title="อนุมัติการเบิกเงินทั้งหมด"
+            onClose={() => !approveBusy && setBatchApproveTarget(null)}
+            footer={
+              <>
+                <Button
+                  variant="secondary"
+                  disabled={approveBusy}
+                  onClick={() => setBatchApproveTarget(null)}
+                >
+                  ยกเลิก
+                </Button>
+                <Button
+                  type="submit"
+                  form="batch-approve-form"
+                  disabled={approveBusy || !batchApproveTarget || missingCount > 0}
+                >
+                  {approveBusy
+                    ? 'กำลังอนุมัติ…'
+                    : `ยืนยันอนุมัติทั้งหมด (${batchApproveTarget?.rows.length || 0} รายการ)`}
+                </Button>
+              </>
+            }
+          >
+            {batchApproveTarget ? (
+              <form id="batch-approve-form" className="space-y-4" onSubmit={submitBatchApprove}>
+                <div className="space-y-1">
+                  <p className="text-sm font-medium text-ink">
+                    {batchApproveTarget.payerName} — {batchApproveTarget.rows.length} รายการรออนุมัติ
+                    (รวม {formatMoney(batchApproveTarget.total)} บาท)
+                  </p>
+                  <p className="text-xs text-muted">
+                    เลือกหมวดหมู่รายรับ-รายจ่ายเดียวกันให้ทุกรายการ หรือปรับหมวดหมู่แยกรายรายการได้ด้านล่าง
+                  </p>
+                </div>
+
+                <div className="rounded-DEFAULT border border-border bg-slate-50 p-3">
+                  <Field id="batch-approve-default-cat" label="กำหนดหมวดหมู่รายรับ-รายจ่ายให้ทุกรายการ">
+                    <Select
+                      id="batch-approve-default-cat"
+                      value={batchModalDefaultCat}
+                      disabled={approveBusy}
+                      onChange={(e) => applyBatchModalDefaultCategory(e.target.value)}
+                    >
+                      <option value="">— เลือกหมวดหมู่เพื่อใช้กับทุกรายการ —</option>
+                      {categories.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                </div>
+
+                <div className="max-h-72 overflow-y-auto rounded-DEFAULT border border-border">
+                  <table className="min-w-full divide-y divide-border text-xs">
+                    <thead className="sticky top-0 bg-slate-50 text-muted">
+                      <tr>
+                        <th className="px-3 py-2 text-left font-medium">วันที่</th>
+                        <th className="px-3 py-2 text-left font-medium">รายการ</th>
+                        <th className="px-3 py-2 text-right font-medium">ราคา</th>
+                        <th className="px-3 py-2 text-left font-medium">หมวดหมู่รายรับ-รายจ่าย</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border bg-white">
+                      {batchApproveTarget.rows.map((row) => {
+                        const rowCatId = batchModalCategories[row.id] || '';
+                        return (
+                          <tr key={row.id}>
+                            <td className="whitespace-nowrap px-3 py-2 tabular-nums text-muted">
+                              {formatThaiShortDate(row.date)}
+                            </td>
+                            <td className="px-3 py-2 text-ink">{row.description}</td>
+                            <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums font-medium text-ink">
+                              {formatMoney(row.amount)}
+                            </td>
+                            <td className="px-3 py-2">
+                              <select
+                                value={rowCatId}
+                                disabled={approveBusy}
+                                required
+                                onChange={(e) => {
+                                  const nextVal = e.target.value;
+                                  setBatchModalCategories((prev) => ({ ...prev, [row.id]: nextVal }));
+                                  setBatchModalDefaultCat('');
+                                }}
+                                aria-label={`เลือกหมวดหมู่ในหน้าต่างอนุมัติ ${row.description}`}
+                                className={`h-8 w-full min-w-[10rem] rounded border px-2 text-xs transition-colors focus:border-accent focus:bg-white focus:outline-none ${
+                                  rowCatId
+                                    ? 'border-sky-200 bg-sky-50/70 font-medium text-ink'
+                                    : 'border-amber-300 bg-amber-50/60 text-muted'
+                                }`}
+                              >
+                                <option value="">— เลือกหมวดหมู่ —</option>
+                                {categories.map((c) => (
+                                  <option key={c.id} value={c.id}>
+                                    {c.name}
+                                  </option>
+                                ))}
+                              </select>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                {missingCount > 0 ? (
+                  <p className="text-xs font-medium text-amber-800">
+                    ยังไม่ได้เลือกหมวดหมู่ {missingCount} รายการ — เลือกด้านบนเพื่อให้ครบทุกรายการหรือเลือกทีละแถว
+                  </p>
+                ) : null}
+              </form>
+            ) : null}
+          </Modal>
+        );
+      })()}
 
       <Modal
         open={repayTarget !== null}
@@ -807,6 +1342,13 @@ export default function ReimbursementsPage() {
           {proofBusy ? <p className="text-sm text-muted">กำลังบันทึก…</p> : null}
         </div>
       </Modal>
+
+      <ReceiptGalleryModal
+        open={receiptViewer !== null}
+        title={receiptViewer?.title || 'ใบเสร็จ'}
+        receipts={receiptViewer?.receipts || []}
+        onClose={() => setReceiptViewer(null)}
+      />
     </div>
   );
 }

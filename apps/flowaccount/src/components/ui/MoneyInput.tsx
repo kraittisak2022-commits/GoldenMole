@@ -6,6 +6,8 @@ interface MoneyInputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 't
   invalid?: boolean;
 }
 
+const HAS_TEXT_SIZE_RE = /\btext-(?:xs|sm|base|lg|xl|2xl|\[)/;
+
 const MoneyInput = forwardRef<HTMLInputElement, MoneyInputProps>(function MoneyInput(
   { value, onValueChange, className = '', invalid = false, ...props },
   ref,
@@ -24,10 +26,13 @@ const MoneyInput = forwardRef<HTMLInputElement, MoneyInputProps>(function MoneyI
         else onValueChange(Number(v));
       }}
       className={[
-        'w-full min-h-11 rounded-DEFAULT border bg-surface px-3 py-2.5 text-sm text-ink tabular-nums transition-colors duration-200',
+        'w-full min-h-11 rounded-DEFAULT border bg-surface px-3 py-2.5 text-ink tabular-nums transition-colors duration-200',
+        HAS_TEXT_SIZE_RE.test(className) ? '' : 'text-sm',
         invalid ? 'border-destructive' : 'border-border focus:border-accent',
         className,
-      ].join(' ')}
+      ]
+        .filter(Boolean)
+        .join(' ')}
       {...props}
     />
   );
