@@ -13,19 +13,17 @@ const map = (row: any): FaWorkLog => ({
   createdAt: row.created_at,
 });
 
-export async function listWorkLogs(opts: {
-  monthKey: string;
+export async function listWorkLogs(opts?: {
+  monthKey?: string;
   employeeIds?: string[];
 }): Promise<FaWorkLog[]> {
-  const from = `${opts.monthKey}-01`;
-  const to = `${opts.monthKey}-31`;
-  let q = supabase
-    .from('fa_work_logs')
-    .select('*')
-    .gte('work_date', from)
-    .lte('work_date', to)
-    .order('work_date', { ascending: true });
-  if (opts.employeeIds?.length) q = q.in('employee_id', opts.employeeIds);
+  let q = supabase.from('fa_work_logs').select('*').order('work_date', { ascending: true });
+  if (opts?.monthKey) {
+    const from = `${opts.monthKey}-01`;
+    const to = `${opts.monthKey}-31`;
+    q = q.gte('work_date', from).lte('work_date', to);
+  }
+  if (opts?.employeeIds?.length) q = q.in('employee_id', opts.employeeIds);
   const { data, error } = await q;
   if (error) throw new Error(error.message);
   return (data || []).map(map);
@@ -40,16 +38,7 @@ export async function saveWorkLog(input: {
   otAmount?: number;
   notes?: string;
 }): Promise<FaWorkLog> {
-  let id = input.id;
-  if (!id) {
-    const { data: existing } = await supabase
-      .from('fa_work_logs')
-      .select('id')
-      .eq('employee_id', input.employeeId)
-      .eq('work_date', input.workDate)
-      .maybeSingle();
-    id = existing?.id || newId('wlog');
-  }
+  const id = input.id || newId('wlog');
   const workDays = Number(input.workDays);
   const amount = Number(input.amount);
   const row = {
@@ -61,7 +50,11 @@ export async function saveWorkLog(input: {
     ot_amount: Number(input.otAmount) || 0,
     notes: (input.notes || '').trim(),
   };
-  const { data, error } = await supabase.from('fa_work_logs').upsert(row).select('*').single();
+  const { data, error } = await supabase
+    .from('fa_work_logs')
+    .upsert(row, { onConflict: 'employee_id,work_date' })
+    .select('*')
+    .single();
   if (error) throw new Error(error.message);
   return map(data);
 }
@@ -71,33 +64,38 @@ export async function deleteWorkLog(id: string): Promise<void> {
   if (error) throw new Error(error.message);
 }
 
-/** Set or clear a day's wage. amount <= 0 deletes the log. */
+/** Set or clear a day's wage (or mark leave via notes='ลา'). amount <= 0 without leave deletes the log. */
 export async function setWorkDayAmount(input: {
   employeeId: string;
   workDate: string;
   amount: number;
+  workDays?: number;
+  notes?: string;
   existingId?: string | null;
 }): Promise<FaWorkLog | null> {
   const amount = Number(input.amount) || 0;
-  if (amount <= 0) {
+  const noteText = (input.notes || '').trim();
+  const isLeave = noteText === 'ลา';
+  if (amount <= 0 && !isLeave) {
     if (input.existingId) {
       await deleteWorkLog(input.existingId);
       return null;
     }
-    const { data } = await supabase
+    const { error } = await supabase
       .from('fa_work_logs')
-      .select('id')
+      .delete()
       .eq('employee_id', input.employeeId)
-      .eq('work_date', input.workDate)
-      .maybeSingle();
-    if (data?.id) await deleteWorkLog(data.id);
+      .eq('work_date', input.workDate);
+    if (error) throw new Error(error.message);
     return null;
   }
+  const workDays = Number(input.workDays);
   return saveWorkLog({
     id: input.existingId || undefined,
     workDate: input.workDate,
     employeeId: input.employeeId,
-    amount,
-    workDays: 1,
+    amount: isLeave ? 0 : amount,
+    workDays: workDays > 0 ? workDays : 1,
+    notes: noteText,
   });
 }

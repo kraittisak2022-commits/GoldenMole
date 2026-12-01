@@ -22,6 +22,21 @@ export async function listWorkPeriodSummaries(periodKey: string): Promise<FaWork
   return (data || []).map(map);
 }
 
+export async function listWorkPeriodSummariesByMonth(monthKey: string): Promise<FaWorkPeriodSummary[]> {
+  const { data, error } = await supabase
+    .from('fa_work_period_summaries')
+    .select('*')
+    .like('period_key', `${monthKey}:%`);
+  if (error) throw new Error(error.message);
+  return (data || []).map(map);
+}
+
+export async function listAllWorkPeriodSummaries(): Promise<FaWorkPeriodSummary[]> {
+  const { data, error } = await supabase.from('fa_work_period_summaries').select('*');
+  if (error) throw new Error(error.message);
+  return (data || []).map(map);
+}
+
 export async function saveWorkPeriodSummary(input: {
   id?: string;
   periodKey: string;
@@ -57,4 +72,31 @@ export async function saveWorkPeriodSummary(input: {
     .single();
   if (error) throw new Error(error.message);
   return map(data);
+}
+
+export async function upsertWorkPeriodSummaries(
+  items: Array<{
+    id?: string;
+    periodKey: string;
+    employeeId: string;
+    paid?: boolean;
+    specialAmount?: number;
+    advanceAmount?: number;
+    notes?: string;
+  }>,
+): Promise<void> {
+  if (items.length === 0) return;
+  const rows = items.map((item) => ({
+    id: item.id || newId('wps'),
+    period_key: item.periodKey,
+    employee_id: item.employeeId,
+    paid: !!item.paid,
+    special_amount: Number(item.specialAmount) || 0,
+    advance_amount: Number(item.advanceAmount) || 0,
+    notes: (item.notes || '').trim(),
+  }));
+  const { error } = await supabase
+    .from('fa_work_period_summaries')
+    .upsert(rows, { onConflict: 'period_key,employee_id' });
+  if (error) throw new Error(error.message);
 }

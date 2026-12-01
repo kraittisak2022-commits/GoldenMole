@@ -6,6 +6,7 @@ import {
   currentYearKey,
   defaultDateForMonth,
   formatMonthLabel,
+  formatThaiShortDate,
   formatYearLabel,
   shiftMonth,
   shiftYear,
@@ -20,6 +21,10 @@ describe('ledgerMonth', () => {
   it('formats Thai Buddhist year labels', () => {
     expect(formatMonthLabel('2026-07')).toBe('กรกฎาคม 2569');
     expect(formatYearLabel('2026')).toBe('ปี 2569');
+    expect(formatThaiShortDate('2026-10-01')).toBe('1/10/69');
+    expect(formatThaiShortDate('2026-10-31')).toBe('31/10/69');
+    expect(formatThaiShortDate('2026-08-05')).toBe('5/8/69');
+    expect(formatThaiShortDate('invalid')).toBe('invalid');
   });
 
   it('collects unique months newest first and keeps fallback', () => {

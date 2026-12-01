@@ -1,19 +1,32 @@
-import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { Lock } from 'lucide-react';
 import {
   buildCategorySummaries,
   deleteCategory,
+  hasDuplicateCategoryName,
+  isLockedCategory,
   listCategories,
   restoreCategory,
   saveCategory,
+  sortCategories,
   sumLedgerTotals,
+  updateCategory,
 } from '../data/categories';
+import { listExcavatorLedgerEntries } from '../data/excavatorLedger';
 import { listLedgerEntries } from '../data/ledger';
+import {
+  listMonthHiddenCategories,
+  restoreCategoryForMonth,
+} from '../data/monthHiddenCategories';
+import { listPayrollLedgerEntries } from '../data/payrollLedger';
+import { mergeLedgerWithExcavator } from '../lib/excavatorLedger';
 import {
   collectMonthKeys,
   collectYearKeys,
   currentMonthKey,
   currentYearKey,
+  defaultActiveMonth,
   formatMonthLabel,
   formatYearLabel,
   isMonthKey,
@@ -22,8 +35,13 @@ import {
   shiftYear,
 } from '../lib/ledgerMonth';
 import { listExpensesByPaidBy, sumPaidByTotals } from '../lib/ledgerPaidBy';
+import {
+  getHiddenCategoryIdSet,
+  type HiddenCategoriesByMonth,
+} from '../lib/monthCategories';
+import { mergeLedgerWithPayroll } from '../lib/payrollLedger';
 import type { CategoryKind, FaCategory, FaLedgerEntry, LedgerPaidBy } from '../types';
-import { formatMoney, LEDGER_PAID_BY_LABEL } from '../types';
+import { CATEGORY_KIND_LABEL, formatMoney, LEDGER_PAID_BY_LABEL } from '../types';
 import Button from '../components/ui/Button';
 import Card from '../components/ui/Card';
 import DataTable, { Column } from '../components/ui/DataTable';
@@ -32,12 +50,6 @@ import Input from '../components/ui/Input';
 import Modal from '../components/ui/Modal';
 import Select from '../components/ui/Select';
 
-const KIND_LABEL: Record<CategoryKind, string> = {
-  income: 'รายรับ',
-  expense: 'รายจ่าย',
-  both: 'รับ/จ่าย',
-};
-
 const PARTY_ORDER: LedgerPaidBy[] = ['A', 'B', 'AB'];
 
 type PeriodMode = 'month' | 'year';
@@ -45,6 +57,7 @@ type PeriodMode = 'month' | 'year';
 export default function CategoriesPage() {
   const [categories, setCategories] = useState<FaCategory[]>([]);
   const [entries, setEntries] = useState<FaLedgerEntry[]>([]);
+  const [hiddenByMonth, setHiddenByMonth] = useState<HiddenCategoriesByMonth>({});
   const [periodMode, setPeriodMode] = useState<PeriodMode>('month');
   const [monthKey, setMonthKey] = useState(() => currentMonthKey());
   const [yearKey, setYearKey] = useState(() => currentYearKey());
@@ -52,25 +65,38 @@ export default function CategoriesPage() {
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [addOpen, setAddOpen] = useState(false);
+  const [editingCat, setEditingCat] = useState<FaCategory | null>(null);
   const [catName, setCatName] = useState('');
   const [catKind, setCatKind] = useState<CategoryKind>('expense');
+  const [catFormError, setCatFormError] = useState('');
   const [showArchived, setShowArchived] = useState(false);
+  const [showHiddenInMonth, setShowHiddenInMonth] = useState(false);
   const [partyTab, setPartyTab] = useState<LedgerPaidBy>('A');
 
   const reload = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
-      const [c, e] = await Promise.all([
+      const [c, ledgerRows, payrollRows, excavatorRows, hiddenMap] = await Promise.all([
         listCategories({ includeArchived: true }),
         listLedgerEntries(),
+        listPayrollLedgerEntries(),
+        listExcavatorLedgerEntries(),
+        listMonthHiddenCategories(),
       ]);
+      const e = mergeLedgerWithExcavator(
+        mergeLedgerWithPayroll(ledgerRows, payrollRows, c),
+        excavatorRows,
+        c,
+      );
       setCategories(c);
       setEntries(e);
+      setHiddenByMonth(hiddenMap);
       const dates = e.map((row) => row.date);
-      const months = collectMonthKeys(dates, currentMonthKey());
       const years = collectYearKeys(dates, currentYearKey());
-      setMonthKey((prev) => (months.includes(prev) ? prev : months[0] || currentMonthKey()));
+      setMonthKey((prev) =>
+        e.some((row) => row.date.startsWith(prev)) ? prev : defaultActiveMonth(dates, currentMonthKey()),
+      );
       setYearKey((prev) => (years.includes(prev) ? prev : years[0] || currentYearKey()));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'โหลดไม่สำเร็จ');
@@ -100,14 +126,88 @@ export default function CategoriesPage() {
 
   const periodLabel = periodMode === 'year' ? formatYearLabel(yearKey) : formatMonthLabel(monthKey);
 
+  const hiddenSetForMonth = useMemo(
+    () =>
+      periodMode === 'month'
+        ? getHiddenCategoryIdSet(hiddenByMonth, monthKey)
+        : new Set<string>(),
+    [periodMode, hiddenByMonth, monthKey],
+  );
+
+  const periodCategoryIdsWithEntries = useMemo(
+    () => new Set(periodEntries.map((e) => e.categoryId)),
+    [periodEntries],
+  );
+
+  const hiddenZeroEntryCount = useMemo(() => {
+    if (periodMode !== 'month') return 0;
+    return categories.filter(
+      (c) =>
+        !c.archived &&
+        !isLockedCategory(c) &&
+        hiddenSetForMonth.has(c.id) &&
+        !periodCategoryIdsWithEntries.has(c.id),
+    ).length;
+  }, [periodMode, categories, hiddenSetForMonth, periodCategoryIdsWithEntries]);
+
   const visibleCategories = useMemo(
-    () => categories.filter((c) => (showArchived ? true : !c.archived)),
-    [categories, showArchived],
+    () =>
+      sortCategories(
+        categories.filter((c) => {
+          if (!showArchived && c.archived) return false;
+          if (periodMode === 'month' && !showHiddenInMonth) {
+            const isHidden = !isLockedCategory(c) && hiddenSetForMonth.has(c.id);
+            if (isHidden && !periodCategoryIdsWithEntries.has(c.id)) return false;
+          }
+          return true;
+        }),
+      ),
+    [
+      categories,
+      showArchived,
+      periodMode,
+      showHiddenInMonth,
+      hiddenSetForMonth,
+      periodCategoryIdsWithEntries,
+    ],
   );
 
   const summaries = useMemo(
     () => buildCategorySummaries(visibleCategories, periodEntries),
     [visibleCategories, periodEntries],
+  );
+
+  const groupedSummarySections = useMemo(
+    () =>
+      (
+        [
+          {
+            key: 'income' as const,
+            label: 'หมวดรายรับ',
+            headerClass: 'bg-emerald-50/80 text-emerald-900',
+            rows: summaries.filter((s) => s.category.kind === 'income'),
+          },
+          {
+            key: 'expense' as const,
+            label: 'หมวดรายจ่าย',
+            headerClass: 'bg-slate-100/90 text-ink',
+            rows: summaries.filter((s) => s.category.kind === 'expense'),
+          },
+          {
+            key: 'both' as const,
+            label: 'หมวดรับ/จ่าย',
+            headerClass: 'bg-sky-50/80 text-sky-900',
+            rows: summaries.filter((s) => s.category.kind === 'both'),
+          },
+        ] as const
+      )
+        .filter((section) => section.rows.length > 0)
+        .map((section) => ({
+          ...section,
+          incomeTotal: section.rows.reduce((sum, r) => sum + r.incomeTotal, 0),
+          expenseTotal: section.rows.reduce((sum, r) => sum + r.expenseTotal, 0),
+        })),
+    [summaries],
   );
 
   const periodTotals = useMemo(() => sumLedgerTotals(periodEntries), [periodEntries]);
@@ -189,26 +289,61 @@ export default function CategoriesPage() {
     if (periodMode === 'month') params.set('month', monthKey);
     return `/ledger?${params.toString()}`;
   };
+  const openAddCategory = () => {
+    setEditingCat(null);
+    setCatName('');
+    setCatKind('expense');
+    setCatFormError('');
+    setAddOpen(true);
+  };
+
+  const openEditCategory = (cat: FaCategory) => {
+    setEditingCat(cat);
+    setCatName(cat.name);
+    setCatKind(cat.kind);
+    setCatFormError('');
+    setAddOpen(true);
+  };
+
   const submitCategory = async (e: FormEvent) => {
     e.preventDefault();
-    if (!catName.trim()) return;
+    const trimmed = catName.trim();
+    if (!trimmed) {
+      setCatFormError('กรุณาระบุชื่อหมวดหมู่');
+      return;
+    }
+    if (hasDuplicateCategoryName(categories, trimmed, editingCat?.id)) {
+      setCatFormError(`มีหมวดหมู่ "${trimmed}" อยู่แล้ว`);
+      return;
+    }
+    setCatFormError('');
     try {
-      const created = await saveCategory({
-        name: catName,
-        kind: catKind,
-        sortOrder: (categories.reduce((m, c) => Math.max(m, c.sortOrder), 0) || 0) + 10,
-      });
+      if (editingCat) {
+        const updated = await updateCategory(editingCat.id, {
+          name: trimmed,
+          kind: catKind,
+        });
+        setMessage(`แก้ไขหมวด "${updated.name}" แล้ว`);
+      } else {
+        const created = await saveCategory({
+          name: trimmed,
+          kind: catKind,
+          sortOrder: (categories.reduce((m, c) => Math.max(m, c.sortOrder), 0) || 0) + 10,
+        });
+        setMessage(`เพิ่มหมวด "${created.name}" แล้ว`);
+      }
+      setEditingCat(null);
       setCatName('');
       setCatKind('expense');
       setAddOpen(false);
-      setMessage(`เพิ่มหมวด "${created.name}" แล้ว`);
       await reload();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'บันทึกหมวดไม่สำเร็จ');
+      setCatFormError(err instanceof Error ? err.message : 'บันทึกหมวดไม่สำเร็จ');
     }
   };
 
   const onDelete = async (cat: FaCategory) => {
+    if (isLockedCategory(cat)) return;
     const label = cat.name;
     const ok = window.confirm(
       `ลบหมวด "${label}"?\n\nถ้ายังมีรายการในหมวด ระบบจะเก็บหมวดไว้ในสถานะปิดใช้งาน เพื่อให้ดูสรุปรายการย้อนหลังได้\nถ้าไม่มีรายการ จะลบหมวดออกจากระบบ`,
@@ -238,26 +373,45 @@ export default function CategoriesPage() {
     }
   };
 
+  const onRestoreInMonth = async (cat: FaCategory) => {
+    try {
+      await restoreCategoryForMonth(monthKey, cat.id);
+      setMessage(`นำหมวด "${cat.name}" กลับมาใช้ในเดือน${formatMonthLabel(monthKey)} แล้ว`);
+      await reload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'นำหมวดกลับมาใช้ไม่สำเร็จ');
+    }
+  };
+
   const summaryColumns: Column<(typeof summaries)[number]>[] = [
     {
       key: 'name',
       header: 'หมวดหมู่',
-      render: (r) => (
-        <Link
-          to={categoryLedgerHref(r.category.id)}
-          className="font-medium text-ink hover:underline"
-        >
-          {r.category.name}
-          {r.category.archived ? (
-            <span className="ml-2 text-xs font-normal text-muted">(ปิดใช้)</span>
-          ) : null}
-        </Link>
-      ),
+      render: (r) => {
+        const isHiddenThisMonth =
+          periodMode === 'month' &&
+          !r.category.archived &&
+          !isLockedCategory(r.category) &&
+          hiddenSetForMonth.has(r.category.id);
+        return (
+          <Link
+            to={categoryLedgerHref(r.category.id)}
+            className="font-medium text-ink hover:underline"
+          >
+            {r.category.name}
+            {r.category.archived ? (
+              <span className="ml-2 text-xs font-normal text-muted">(ปิดใช้)</span>
+            ) : isHiddenThisMonth ? (
+              <span className="ml-2 text-xs font-normal text-muted">(ซ่อนจากเดือนนี้)</span>
+            ) : null}
+          </Link>
+        );
+      },
     },
     {
       key: 'kind',
       header: 'ประเภท',
-      render: (r) => KIND_LABEL[r.category.kind],
+      render: (r) => CATEGORY_KIND_LABEL[r.category.kind],
     },
     {
       key: 'count',
@@ -269,40 +423,95 @@ export default function CategoriesPage() {
       key: 'income',
       header: 'รายรับ',
       className: 'text-right tabular-nums',
-      render: (r) => formatMoney(r.incomeTotal),
+      render: (r) =>
+        r.category.kind === 'expense' && r.incomeTotal === 0 ? (
+          <span className="text-muted">—</span>
+        ) : (
+          formatMoney(r.incomeTotal)
+        ),
     },
     {
       key: 'expense',
       header: 'รายจ่าย',
       className: 'text-right tabular-nums',
-      render: (r) => formatMoney(r.expenseTotal),
+      render: (r) =>
+        r.category.kind === 'expense' && r.incomeTotal === 0 ? (
+          <span className="font-medium text-ink">{formatMoney(r.expenseTotal)}</span>
+        ) : (
+          formatMoney(r.expenseTotal)
+        ),
     },
     {
       key: 'net',
       header: 'คงเหลือ',
       className: 'text-right tabular-nums font-medium',
-      render: (r) => formatMoney(r.incomeTotal - r.expenseTotal),
+      render: (r) =>
+        r.category.kind === 'expense' && r.incomeTotal === 0 ? (
+          <span className="font-normal text-muted">—</span>
+        ) : (
+          formatMoney(r.incomeTotal - r.expenseTotal)
+        ),
     },
     {
       key: 'actions',
       header: '',
-      render: (r) => (
-        <div className="flex justify-end gap-1">
-          {r.category.archived ? (
-            <Button variant="ghost" className="min-h-9 px-2" onClick={() => void onRestore(r.category)}>
-              เปิดใช้
-            </Button>
-          ) : (
+      render: (r) => {
+        const isHiddenThisMonth =
+          periodMode === 'month' &&
+          !r.category.archived &&
+          !isLockedCategory(r.category) &&
+          hiddenSetForMonth.has(r.category.id);
+        return (
+          <div className="flex justify-end gap-1">
+            {isHiddenThisMonth ? (
+              <Button
+                variant="ghost"
+                className="min-h-9 px-2 text-accent"
+                aria-label={`นำหมวด ${r.category.name} กลับมาใช้ในเดือนนี้`}
+                onClick={() => void onRestoreInMonth(r.category)}
+              >
+                นำกลับมาใช้
+              </Button>
+            ) : null}
             <Button
               variant="ghost"
-              className="min-h-9 px-2 text-destructive"
-              onClick={() => void onDelete(r.category)}
+              className="min-h-9 px-2"
+              aria-label={`แก้ไขหมวด ${r.category.name}`}
+              onClick={() => openEditCategory(r.category)}
             >
-              ลบ
+              แก้ไข
             </Button>
-          )}
-        </div>
-      ),
+            {r.category.archived ? (
+              <Button
+                variant="ghost"
+                className="min-h-9 px-2"
+                aria-label={`เปิดใช้หมวด ${r.category.name}`}
+                onClick={() => void onRestore(r.category)}
+              >
+                เปิดใช้
+              </Button>
+            ) : isLockedCategory(r.category) ? (
+              <span
+                className="inline-flex min-h-9 items-center gap-1 px-2 text-xs font-medium text-muted"
+                title="หมวดหมู่นี้ถูกล็อค ไม่สามารถลบได้"
+                aria-label={`หมวด ${r.category.name} ถูกล็อค ไม่สามารถลบได้`}
+              >
+                <Lock size={14} aria-hidden />
+                ล็อค
+              </span>
+            ) : (
+              <Button
+                variant="ghost"
+                className="min-h-9 px-2 text-destructive"
+                aria-label={`ลบหมวด ${r.category.name}`}
+                onClick={() => void onDelete(r.category)}
+              >
+                ลบ
+              </Button>
+            )}
+          </div>
+        );
+      },
     },
   ];
 
@@ -312,14 +521,14 @@ export default function CategoriesPage() {
         <div>
           <h2 className="text-2xl font-semibold tracking-tight">สรุปรายรับ-จ่าย</h2>
           <p className="mt-1 text-sm text-muted">
-            สรุปรายรับ-รายจ่ายแยกรายเดือนและรายปี · แยกตามหมวดหมู่ · และรายจ่ายของฝ่าย
+            สรุปรายรับ-รายจ่ายแยกรายเดือนและรายปี · แยกตามหมวดหมู่ (รวมเงินเดือนและต้นทุนรถขุดอัตโนมัติ) · และรายจ่ายของฝ่าย
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
           <Button variant="secondary" onClick={() => setShowArchived((v) => !v)}>
             {showArchived ? 'ซ่อนหมวดที่ปิดใช้' : 'แสดงหมวดที่ปิดใช้'}
           </Button>
-          <Button onClick={() => setAddOpen(true)}>เพิ่มหมวดหมู่</Button>
+          <Button onClick={openAddCategory}>เพิ่มหมวดหมู่</Button>
         </div>
       </div>
 
@@ -461,16 +670,83 @@ export default function CategoriesPage() {
           </div>
 
           <Card className="overflow-hidden p-0">
-            <div className="border-b border-border px-4 py-3">
-              <h3 className="text-sm font-medium text-ink">สรุปตามหมวดหมู่ · {periodLabel}</h3>
-              <p className="mt-1 text-xs text-muted">แยกรายรับและรายจ่ายในแต่ละหัวข้อหมวดหมู่</p>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
+              <div>
+                <h3 className="text-sm font-medium text-ink">สรุปตามหมวดหมู่ · {periodLabel}</h3>
+                <p className="mt-1 text-xs text-muted">แยกรายรับและรายจ่ายในแต่ละหัวข้อหมวดหมู่</p>
+              </div>
+              {periodMode === 'month' && hiddenZeroEntryCount > 0 ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="min-h-9 px-2 text-xs"
+                  onClick={() => setShowHiddenInMonth((v) => !v)}
+                >
+                  {showHiddenInMonth
+                    ? 'ซ่อนหมวดที่ไม่เกี่ยวกับเดือนนี้'
+                    : `แสดงหมวดที่ซ่อนในเดือนนี้ (${hiddenZeroEntryCount})`}
+                </Button>
+              ) : null}
             </div>
-            <DataTable
-              columns={summaryColumns}
-              rows={summaries}
-              rowKey={(r) => r.category.id}
-              emptyText="ยังไม่มีหมวดหมู่ — กดเพิ่มหมวดหมู่เพื่อเริ่มต้น"
-            />
+            <div className="overflow-x-auto">
+              <table className="min-w-full text-left text-sm">
+                <thead className="border-b border-border bg-slate-50/80 text-xs font-medium uppercase tracking-wide text-muted">
+                  <tr>
+                    {summaryColumns.map((c) => (
+                      <th key={c.key} className={`px-4 py-3 ${c.className || 'whitespace-nowrap'}`}>
+                        {c.header}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {groupedSummarySections.length === 0 ? (
+                    <tr>
+                      <td colSpan={summaryColumns.length} className="px-4 py-8 text-center text-muted">
+                        ยังไม่มีหมวดหมู่ — กดเพิ่มหมวดหมู่เพื่อเริ่มต้น
+                      </td>
+                    </tr>
+                  ) : (
+                    groupedSummarySections.map((section, sectionIdx) => (
+                      <Fragment key={section.key}>
+                        <tr
+                          className={`${sectionIdx > 0 ? 'border-t-2 border-slate-300/80' : ''} border-b border-border ${section.headerClass}`}
+                        >
+                          <td colSpan={summaryColumns.length} className="px-4 py-2 text-xs font-semibold">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span>
+                                {section.label} ({section.rows.length} หมวด)
+                              </span>
+                              {section.key === 'expense' ? (
+                                <span className="tabular-nums">
+                                  รวมรายจ่าย {formatMoney(section.expenseTotal)} บาท
+                                </span>
+                              ) : section.key === 'income' ? (
+                                <span className="tabular-nums">
+                                  รวมรายรับ {formatMoney(section.incomeTotal)} บาท
+                                </span>
+                              ) : null}
+                            </div>
+                          </td>
+                        </tr>
+                        {section.rows.map((row) => (
+                          <tr
+                            key={row.category.id}
+                            className="border-b border-border last:border-0 hover:bg-slate-50/60"
+                          >
+                            {summaryColumns.map((c) => (
+                              <td key={c.key} className={`px-4 py-3 align-middle ${c.className || ''}`}>
+                                {c.render(row)}
+                              </td>
+                            ))}
+                          </tr>
+                        ))}
+                      </Fragment>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
           </Card>
 
           <Card className="overflow-hidden p-0">
@@ -574,7 +850,7 @@ export default function CategoriesPage() {
 
       <Modal
         open={addOpen}
-        title="เพิ่มหมวดหมู่"
+        title={editingCat ? 'แก้ไขหมวดหมู่' : 'เพิ่มหมวดหมู่'}
         onClose={() => setAddOpen(false)}
         footer={
           <>
@@ -582,12 +858,17 @@ export default function CategoriesPage() {
               ยกเลิก
             </Button>
             <Button type="submit" form="cat-add-form">
-              บันทึกหมวด
+              {editingCat ? 'บันทึกการแก้ไข' : 'บันทึกหมวด'}
             </Button>
           </>
         }
       >
         <form id="cat-add-form" className="space-y-4" onSubmit={submitCategory}>
+          {catFormError ? (
+            <p role="alert" className="text-sm text-destructive">
+              {catFormError}
+            </p>
+          ) : null}
           <Field id="new-cat-name" label="ชื่อหมวด">
             <Input
               id="new-cat-name"

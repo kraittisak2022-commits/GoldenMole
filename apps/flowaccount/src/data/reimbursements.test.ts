@@ -1,20 +1,38 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 
 const maybeSingle = vi.fn();
-const select = vi.fn(() => ({ single: maybeSingle }));
-const updateEq = vi.fn(() => ({ select: () => ({ single: maybeSingle }) }));
+const listQueryResult = vi.fn();
+const updateEq = vi.fn(() => ({ select: () => ({ single: maybeSingle }), error: null }));
 const update = vi.fn(() => ({ eq: updateEq }));
-const upsertSelect = vi.fn(() => ({ single: maybeSingle }));
-const upsert = vi.fn(() => ({ select: upsertSelect }));
-const eqChain = {
+const ledgerUpsertSelect = vi.fn(() => ({ single: maybeSingle }));
+const upsert = vi.fn(() => ({ select: ledgerUpsertSelect }));
+const reimbUpsertSelect = vi.fn(() => ({ single: maybeSingle }));
+const reimbUpsert = vi.fn(() => ({ select: reimbUpsertSelect }));
+const deleteEq = vi.fn();
+const del = vi.fn(() => ({ eq: deleteEq }));
+const eqChain: {
+  single: typeof maybeSingle;
+  maybeSingle: typeof maybeSingle;
+  eq: ReturnType<typeof vi.fn>;
+  then: (resolve: (value: unknown) => unknown, reject?: (err: unknown) => unknown) => Promise<unknown>;
+} = {
   single: maybeSingle,
+  maybeSingle,
   eq: vi.fn(function eq() {
     return eqChain;
   }),
+  then: (resolve, reject) => Promise.resolve(listQueryResult()).then(resolve, reject),
 };
 const from = vi.fn((table: string) => {
   if (table === 'fa_ledger_entries') return { upsert };
-  if (table === 'fa_reimbursements') return { update, select: () => eqChain };
+  if (table === 'fa_reimbursements') {
+    return {
+      update,
+      upsert: reimbUpsert,
+      delete: del,
+      select: () => eqChain,
+    };
+  }
   return {};
 });
 
@@ -211,5 +229,339 @@ describe('attachRepaymentProof', () => {
     expect(result.repaymentProofUrl).toBe(CASH_REPAYMENT_MARKER);
     expect(result.ledgerEntryId).toBe('led-cash');
     expect(upsert).toHaveBeenCalled();
+  });
+
+  it('does NOT create a duplicate ledger entry when ledgerEntryId is already linked', async () => {
+    maybeSingle
+      .mockResolvedValueOnce({
+        data: {
+          id: 'reimb-led-led-oct26-0001',
+          date: '2026-10-01',
+          payer_id: 'payer-1',
+          payer_name: 'ก้อปปี้',
+          description: 'ลวดอลูมิเนียม',
+          quantity: 1,
+          amount: 200,
+          status: 'approved',
+          approved_category_id: 'cat-oct-general',
+          ledger_entry_id: 'led-oct26-0001',
+        },
+        error: null,
+      })
+      .mockResolvedValueOnce({
+        data: {
+          id: 'reimb-led-led-oct26-0001',
+          date: '2026-10-01',
+          payer_id: 'payer-1',
+          payer_name: 'ก้อปปี้',
+          description: 'ลวดอลูมิเนียม',
+          quantity: 1,
+          amount: 200,
+          status: 'approved',
+          approved_category_id: 'cat-oct-general',
+          ledger_entry_id: 'led-oct26-0001',
+          repayment_proof_url: 'cash',
+          repaid_at: '2026-11-28T00:00:00.000Z',
+        },
+        error: null,
+      });
+
+    const { markReimbursementRepaid } = await import('./reimbursements');
+    const result = await markReimbursementRepaid({
+      id: 'reimb-led-led-oct26-0001',
+      method: 'cash',
+    });
+
+    expect(result.ledgerEntryId).toBe('led-oct26-0001');
+    // Must NOT insert/upsert into fa_ledger_entries when already linked!
+    expect(upsert).not.toHaveBeenCalled();
+  });
+});
+
+describe('syncLedgerEntryToReimbursement & batch repay', () => {
+  beforeEach(() => {
+    maybeSingle.mockReset();
+    listQueryResult.mockReset();
+    from.mockClear();
+    upsert.mockClear();
+    reimbUpsert.mockClear();
+    update.mockClear();
+    updateEq.mockClear();
+    del.mockClear();
+    deleteEq.mockReset();
+  });
+
+  it('upserts an approved unpaid reimbursement linked to ledger_entry_id when a manual entry has a payer', async () => {
+    maybeSingle
+      .mockResolvedValueOnce({ data: null, error: null })
+      .mockResolvedValueOnce({
+        data: {
+          id: 'reimb-led-led-1',
+          date: '2026-10-05',
+          payer_id: 'payer-1',
+          payer_name: 'ก้อปปี้',
+          description: 'ซื้อสายไฟ',
+          quantity: 2,
+          amount: 450,
+          status: 'approved',
+          approved_category_id: 'cat-oct-general',
+          ledger_entry_id: 'led-1',
+        },
+        error: null,
+      });
+
+    const { syncLedgerEntryToReimbursement, linkedReimbursementIdForLedger } = await import(
+      './reimbursements'
+    );
+    expect(linkedReimbursementIdForLedger('led-1')).toBe('reimb-led-led-1');
+
+    const synced = await syncLedgerEntryToReimbursement({
+      ledgerEntryId: 'led-1',
+      date: '2026-10-05',
+      description: 'ซื้อสายไฟ',
+      categoryId: 'cat-oct-general',
+      quantity: 2,
+      amount: 450,
+      entryType: 'expense',
+      payer: { payerId: 'payer-1', payerName: 'ก้อปปี้' },
+      approvedBy: 'boss',
+    });
+
+    expect(synced?.id).toBe('reimb-led-led-1');
+    expect(synced?.status).toBe('approved');
+    expect(synced?.ledgerEntryId).toBe('led-1');
+    expect(reimbUpsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'reimb-led-led-1',
+        ledger_entry_id: 'led-1',
+        payer_id: 'payer-1',
+        payer_name: 'ก้อปปี้',
+        status: 'approved',
+        approved_category_id: 'cat-oct-general',
+      }),
+    );
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it('updates an existing linked reimbursement without clearing repaid_at or repayment_proof_url', async () => {
+    maybeSingle
+      .mockResolvedValueOnce({
+        data: {
+          id: 'reimb-led-led-1',
+          date: '2026-10-05',
+          payer_id: 'payer-1',
+          payer_name: 'ก้อปปี้',
+          description: 'ซื้อสายไฟ',
+          quantity: 1,
+          amount: 400,
+          status: 'approved',
+          approved_category_id: 'cat-oct-general',
+          ledger_entry_id: 'led-1',
+          repaid_at: '2026-10-20T00:00:00.000Z',
+          repayment_proof_url: 'cash',
+        },
+        error: null,
+      })
+      .mockResolvedValueOnce({
+        data: {
+          id: 'reimb-led-led-1',
+          date: '2026-10-06',
+          payer_id: 'payer-1',
+          payer_name: 'ก้อปปี้',
+          description: 'ซื้อสายไฟ (แก้ยอด)',
+          quantity: 2,
+          amount: 450,
+          status: 'approved',
+          approved_category_id: 'cat-oct-general',
+          ledger_entry_id: 'led-1',
+          repaid_at: '2026-10-20T00:00:00.000Z',
+          repayment_proof_url: 'cash',
+        },
+        error: null,
+      });
+
+    const { syncLedgerEntryToReimbursement } = await import('./reimbursements');
+    const updated = await syncLedgerEntryToReimbursement({
+      ledgerEntryId: 'led-1',
+      date: '2026-10-06',
+      description: 'ซื้อสายไฟ (แก้ยอด)',
+      categoryId: 'cat-oct-general',
+      quantity: 2,
+      amount: 450,
+      entryType: 'expense',
+      payer: { payerId: 'payer-1', payerName: 'ก้อปปี้' },
+    });
+
+    expect(updated?.repaidAt).toBe('2026-10-20T00:00:00.000Z');
+    expect(updated?.repaymentProofUrl).toBe('cash');
+    expect(update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        date: '2026-10-06',
+        description: 'ซื้อสายไฟ (แก้ยอด)',
+        quantity: 2,
+        amount: 450,
+      }),
+    );
+    const updatePayload = update.mock.calls[0][0] as Record<string, unknown>;
+    expect('repaid_at' in updatePayload).toBe(false);
+    expect('repayment_proof_url' in updatePayload).toBe(false);
+    expect(reimbUpsert).not.toHaveBeenCalled();
+  });
+
+  it('deletes unpaid linked reimbursement when payer is cleared or entry becomes income', async () => {
+    maybeSingle.mockResolvedValueOnce({
+      data: {
+        id: 'reimb-led-led-1',
+        repaid_at: null,
+        repayment_proof_url: null,
+      },
+      error: null,
+    });
+    deleteEq.mockResolvedValueOnce({ error: null });
+
+    const { syncLedgerEntryToReimbursement } = await import('./reimbursements');
+    const result = await syncLedgerEntryToReimbursement({
+      ledgerEntryId: 'led-1',
+      date: '2026-10-05',
+      description: 'ซื้อสายไฟ',
+      categoryId: 'cat-oct-general',
+      quantity: 1,
+      amount: 450,
+      entryType: 'expense',
+      payer: null,
+    });
+
+    expect(result).toBeNull();
+    expect(del).toHaveBeenCalledTimes(1);
+    expect(deleteEq).toHaveBeenCalledWith('id', 'reimb-led-led-1');
+
+    // Does not create reimbursement for income entries even when payer is provided
+    maybeSingle.mockResolvedValueOnce({ data: null, error: null });
+    const incomeRes = await syncLedgerEntryToReimbursement({
+      ledgerEntryId: 'led-inc',
+      date: '2026-10-05',
+      description: 'รับโอน',
+      categoryId: 'cat-income',
+      quantity: 1,
+      amount: 5000,
+      entryType: 'income',
+      payer: { payerId: 'payer-1', payerName: 'ก้อปปี้' },
+    });
+    expect(incomeRes).toBeNull();
+    expect(reimbUpsert).not.toHaveBeenCalled();
+  });
+
+  it('detachOrDeleteLinkedReimbursement deletes unpaid ledger-synced row and detaches repaid/claim rows', async () => {
+    listQueryResult.mockReturnValueOnce({
+      data: [
+        {
+          id: 'reimb-led-led-9',
+          ledger_entry_id: 'led-9',
+          repaid_at: null,
+          repayment_proof_url: null,
+        },
+        {
+          id: 'reimb-orig-1',
+          ledger_entry_id: 'led-9',
+          repaid_at: '2026-10-20T00:00:00.000Z',
+          repayment_proof_url: 'cash',
+        },
+      ],
+      error: null,
+    });
+    deleteEq.mockResolvedValueOnce({ error: null });
+
+    const { detachOrDeleteLinkedReimbursement } = await import('./reimbursements');
+    await detachOrDeleteLinkedReimbursement('led-9');
+
+    expect(del).toHaveBeenCalledTimes(1);
+    expect(deleteEq).toHaveBeenCalledWith('id', 'reimb-led-led-9');
+    expect(update).toHaveBeenCalledWith({ ledger_entry_id: null });
+    expect(updateEq).toHaveBeenCalledWith('id', 'reimb-orig-1');
+  });
+
+  it('markReimbursementsRepaidBatch marks multiple linked claims repaid without duplicating ledger entries', async () => {
+    maybeSingle
+      .mockResolvedValueOnce({
+        data: {
+          id: 'reimb-led-led-1',
+          date: '2026-10-01',
+          payer_id: 'payer-1',
+          payer_name: 'ก้อปปี้',
+          description: 'รายการ 1',
+          quantity: 1,
+          amount: 200,
+          status: 'approved',
+          approved_category_id: 'cat-oct-general',
+          ledger_entry_id: 'led-1',
+        },
+        error: null,
+      })
+      .mockResolvedValueOnce({
+        data: {
+          id: 'reimb-led-led-1',
+          date: '2026-10-01',
+          payer_id: 'payer-1',
+          payer_name: 'ก้อปปี้',
+          description: 'รายการ 1',
+          quantity: 1,
+          amount: 200,
+          status: 'approved',
+          approved_category_id: 'cat-oct-general',
+          ledger_entry_id: 'led-1',
+          repayment_proof_url: 'https://example.com/batch-slip.jpg',
+          repaid_at: '2026-11-28T00:00:00.000Z',
+        },
+        error: null,
+      })
+      .mockResolvedValueOnce({
+        data: {
+          id: 'reimb-led-led-2',
+          date: '2026-10-02',
+          payer_id: 'payer-1',
+          payer_name: 'ก้อปปี้',
+          description: 'รายการ 2',
+          quantity: 1,
+          amount: 350,
+          status: 'approved',
+          approved_category_id: 'cat-oct-general',
+          ledger_entry_id: 'led-2',
+        },
+        error: null,
+      })
+      .mockResolvedValueOnce({
+        data: {
+          id: 'reimb-led-led-2',
+          date: '2026-10-02',
+          payer_id: 'payer-1',
+          payer_name: 'ก้อปปี้',
+          description: 'รายการ 2',
+          quantity: 1,
+          amount: 350,
+          status: 'approved',
+          approved_category_id: 'cat-oct-general',
+          ledger_entry_id: 'led-2',
+          repayment_proof_url: 'https://example.com/batch-slip.jpg',
+          repaid_at: '2026-11-28T00:00:00.000Z',
+        },
+        error: null,
+      });
+
+    const { markReimbursementsRepaidBatch } = await import('./reimbursements');
+    const results = await markReimbursementsRepaidBatch({
+      ids: ['reimb-led-led-1', 'reimb-led-led-2'],
+      method: 'slip',
+      proofUrl: 'https://example.com/batch-slip.jpg',
+    });
+
+    expect(results).toHaveLength(2);
+    expect(results.every((r) => r.repaymentProofUrl === 'https://example.com/batch-slip.jpg')).toBe(
+      true,
+    );
+    expect(upsert).not.toHaveBeenCalled();
+
+    await expect(
+      markReimbursementsRepaidBatch({ ids: [], method: 'cash' }),
+    ).rejects.toThrow(/ไม่พบรายการ/);
   });
 });

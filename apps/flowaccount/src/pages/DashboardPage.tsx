@@ -1,18 +1,47 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../auth/AuthProvider';
-import { sumLedgerTotals } from '../data/categories';
+import { listCategories, sumLedgerTotals } from '../data/categories';
+import { listEmployees } from '../data/employees';
+import { listFleetAssets } from '../data/fleetAssets';
 import { listFleetLogs } from '../data/fleetLogs';
+import { listFuelSaleOverrides } from '../data/fuelSaleOverrides';
+import { listGoldenMoleFuelRecords } from '../data/goldenMoleFuel';
 import { listLedgerEntries } from '../data/ledger';
 import { listReimbursements } from '../data/reimbursements';
+import { listSalaryAdvances } from '../data/salaryAdvances';
+import { listWorkLogs } from '../data/workLogs';
+import { listAllWorkPeriodSummaries } from '../data/workPeriodSummaries';
+import { getFleetLogMonth, parseFleetLogMeta } from '../lib/fleetMeta';
+import {
+  buildFuelPurchasePriceTimeline,
+  GOLDENMOLE_FUEL_SALES_MONTH_KEY,
+  resolveFuelSales,
+  summarizeFuelSales,
+  type FuelSaleOverride,
+  type GoldenMoleFuelRecord,
+} from '../lib/goldenMoleFuel';
 import {
   collectMonthKeys,
   currentMonthKey,
+  defaultActiveMonth,
   formatMonthLabel,
   isMonthKey,
   shiftMonth,
 } from '../lib/ledgerMonth';
-import type { FaFleetLog, FaLedgerEntry } from '../types';
+import { buildExcavatorLedgerEntries, mergeLedgerWithExcavator } from '../lib/excavatorLedger';
+import { buildMonthlyOverview } from '../lib/overviewCalc';
+import { buildPayrollLedgerEntries, mergeLedgerWithPayroll } from '../lib/payrollLedger';
+import type {
+  FaCategory,
+  FaEmployee,
+  FaFleetAsset,
+  FaFleetLog,
+  FaLedgerEntry,
+  FaSalaryAdvance,
+  FaWorkLog,
+  FaWorkPeriodSummary,
+} from '../types';
 import { formatMoney } from '../types';
 import Button from '../components/ui/Button';
 import Card from '../components/ui/Card';
@@ -22,10 +51,6 @@ import Select from '../components/ui/Select';
 
 type PeriodMode = 'month' | 'range';
 
-function inMonth(date: string, monthKey: string) {
-  return date.startsWith(monthKey);
-}
-
 function inRange(date: string, from: string, to: string) {
   if (!from && !to) return true;
   if (from && date < from) return false;
@@ -33,10 +58,22 @@ function inRange(date: string, from: string, to: string) {
   return true;
 }
 
+function pct(ratio: number): string {
+  return `${(ratio * 100).toFixed(1)}%`;
+}
+
 export default function DashboardPage() {
   const { user } = useAuth();
   const [ledger, setLedger] = useState<FaLedgerEntry[]>([]);
-  const [fleet, setFleet] = useState<FaFleetLog[]>([]);
+  const [categories, setCategories] = useState<FaCategory[]>([]);
+  const [employees, setEmployees] = useState<FaEmployee[]>([]);
+  const [workLogs, setWorkLogs] = useState<FaWorkLog[]>([]);
+  const [periodSummaries, setPeriodSummaries] = useState<FaWorkPeriodSummary[]>([]);
+  const [advances, setAdvances] = useState<FaSalaryAdvance[]>([]);
+  const [fleetAssets, setFleetAssets] = useState<FaFleetAsset[]>([]);
+  const [fleetLogs, setFleetLogs] = useState<FaFleetLog[]>([]);
+  const [gmFuelRecords, setGmFuelRecords] = useState<GoldenMoleFuelRecord[]>([]);
+  const [fuelSaleOverrides, setFuelSaleOverrides] = useState<Record<string, FuelSaleOverride>>({});
   const [pendingReimb, setPendingReimb] = useState(0);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -44,28 +81,51 @@ export default function DashboardPage() {
   const [periodMode, setPeriodMode] = useState<PeriodMode>('month');
   const [monthKey, setMonthKey] = useState(() => currentMonthKey());
   const [rangeFrom, setRangeFrom] = useState(() => `${currentMonthKey()}-01`);
-  const [rangeTo, setRangeTo] = useState(() => {
-    const now = new Date();
-    return now.toISOString().slice(0, 10);
-  });
+  const [rangeTo, setRangeTo] = useState(() => new Date().toISOString().slice(0, 10));
 
   useEffect(() => {
     void (async () => {
       setLoading(true);
       try {
-        const [led, reimb, fl] = await Promise.all([
+        const [led, cats, emps, wlogs, ps, advs, fAssets, flogs, reimb, gmFuel, saleOvs] = await Promise.all([
           listLedgerEntries(),
-          listReimbursements(),
+          listCategories({ includeArchived: true }),
+          listEmployees({ includeInactive: true }),
+          listWorkLogs(),
+          listAllWorkPeriodSummaries(),
+          listSalaryAdvances(),
+          listFleetAssets({ includeInactive: true }),
           listFleetLogs(),
+          listReimbursements(),
+          listGoldenMoleFuelRecords(GOLDENMOLE_FUEL_SALES_MONTH_KEY).catch(() => [] as GoldenMoleFuelRecord[]),
+          listFuelSaleOverrides().catch(() => ({} as Record<string, FuelSaleOverride>)),
         ]);
         setLedger(led);
-        setFleet(fl);
+        setCategories(cats);
+        setEmployees(emps);
+        setWorkLogs(wlogs);
+        setPeriodSummaries(ps);
+        setAdvances(advs);
+        setFleetAssets(fAssets);
+        setFleetLogs(flogs);
+        setGmFuelRecords(gmFuel);
+        setFuelSaleOverrides(saleOvs);
         setPendingReimb(reimb.filter((r) => r.status === 'pending').length);
-        const months = collectMonthKeys(
-          led.map((e) => e.date),
-          currentMonthKey(),
-        );
-        setMonthKey((prev) => (months.includes(prev) ? prev : months[0] || currentMonthKey()));
+
+        const payrollLed = buildPayrollLedgerEntries({
+          employees: emps,
+          workLogs: wlogs,
+          periodSummaries: ps,
+          categories: cats,
+        });
+        const allDates = [
+          ...led.map((e) => e.date),
+          ...payrollLed.map((e) => e.date),
+          ...wlogs.map((w) => w.workDate),
+          ...flogs.map((f) => `${getFleetLogMonth(f)}-01`),
+        ];
+        const bestMonth = defaultActiveMonth(allDates, currentMonthKey());
+        setMonthKey(bestMonth);
       } catch (err) {
         setError(err instanceof Error ? err.message : 'โหลดแดชบอร์ดไม่สำเร็จ');
       } finally {
@@ -74,71 +134,125 @@ export default function DashboardPage() {
     })();
   }, []);
 
-  const monthOptions = useMemo(
-    () => collectMonthKeys(ledger.map((e) => e.date), currentMonthKey()),
+  const payrollLedgerEntries = useMemo(
+    () =>
+      buildPayrollLedgerEntries({
+        employees,
+        workLogs,
+        periodSummaries,
+        categories,
+      }),
+    [employees, workLogs, periodSummaries, categories],
+  );
+
+  const excavatorLedgerEntries = useMemo(
+    () =>
+      buildExcavatorLedgerEntries({
+        fleetAssets,
+        fleetLogs,
+        employees,
+        periodSummaries,
+        categories,
+      }),
+    [fleetAssets, fleetLogs, employees, periodSummaries, categories],
+  );
+
+  const mergedLedger = useMemo(
+    () =>
+      mergeLedgerWithExcavator(
+        mergeLedgerWithPayroll(ledger, payrollLedgerEntries, categories),
+        excavatorLedgerEntries,
+        categories,
+      ),
+    [ledger, payrollLedgerEntries, excavatorLedgerEntries, categories],
+  );
+
+  const monthOptions = useMemo(() => {
+    const allDates = [
+      ...mergedLedger.map((e) => e.date),
+      ...workLogs.map((w) => w.workDate),
+      ...fleetLogs.map((f) => `${getFleetLogMonth(f)}-01`),
+    ];
+    return collectMonthKeys(allDates, currentMonthKey());
+  }, [mergedLedger, workLogs, fleetLogs]);
+
+  const fuelPurchaseTimeline = useMemo(
+    () => buildFuelPurchasePriceTimeline(ledger),
     [ledger],
   );
 
-  const periodLedger = useMemo(() => {
-    if (periodMode === 'month') return ledger.filter((e) => inMonth(e.date, monthKey));
-    return ledger.filter((e) => inRange(e.date, rangeFrom, rangeTo));
-  }, [ledger, periodMode, monthKey, rangeFrom, rangeTo]);
+  const fuelSalesSummary = useMemo(() => {
+    if (monthKey !== GOLDENMOLE_FUEL_SALES_MONTH_KEY) return null;
+    const octoberRecords = gmFuelRecords.filter((r) =>
+      r.date.startsWith(GOLDENMOLE_FUEL_SALES_MONTH_KEY),
+    );
+    const resolved = resolveFuelSales(octoberRecords, fuelPurchaseTimeline, fuelSaleOverrides);
+    return summarizeFuelSales(resolved);
+  }, [monthKey, gmFuelRecords, fuelPurchaseTimeline, fuelSaleOverrides]);
 
-  const periodFleet = useMemo(() => {
-    if (periodMode === 'month') return fleet.filter((f) => inMonth(f.workDate, monthKey));
-    return fleet.filter((f) => inRange(f.workDate, rangeFrom, rangeTo));
-  }, [fleet, periodMode, monthKey, rangeFrom, rangeTo]);
-
-  const allTotals = useMemo(() => sumLedgerTotals(ledger), [ledger]);
-  const periodTotals = useMemo(() => sumLedgerTotals(periodLedger), [periodLedger]);
-  const fleetCost = useMemo(
-    () => periodFleet.reduce((s, f) => s + f.totalCost, 0),
-    [periodFleet],
+  const overview = useMemo(
+    () =>
+      buildMonthlyOverview({
+        monthKey,
+        ledger: mergedLedger,
+        categories,
+        employees,
+        workLogs,
+        periodSummaries,
+        advances,
+        fleetAssets,
+        fleetLogs,
+        fuelSalesAmount: fuelSalesSummary?.totalAmount ?? 0,
+        fuelSalesLiters: fuelSalesSummary?.totalLiters ?? 0,
+      }),
+    [
+      monthKey,
+      mergedLedger,
+      categories,
+      employees,
+      workLogs,
+      periodSummaries,
+      advances,
+      fleetAssets,
+      fleetLogs,
+      fuelSalesSummary,
+    ],
   );
 
-  const periodLabel =
-    periodMode === 'month'
-      ? formatMonthLabel(monthKey)
-      : rangeFrom && rangeTo
-        ? `${rangeFrom} → ${rangeTo}`
-        : 'ช่วงที่เลือก';
+  const rangeLedger = useMemo(
+    () => mergedLedger.filter((e) => e.source !== 'fleet' && inRange(e.date, rangeFrom, rangeTo)),
+    [mergedLedger, rangeFrom, rangeTo],
+  );
+  const rangeTotals = useMemo(() => sumLedgerTotals(rangeLedger), [rangeLedger]);
+  const rangeFleetCost = useMemo(
+    () =>
+      fleetLogs
+        .filter((f) => inRange(f.workDate, rangeFrom, rangeTo))
+        .reduce((s, f) => {
+          const meta = parseFleetLogMeta(f.driverName);
+          const driverWage = meta.kind === 'excavator_daily' ? meta.driverWage : 0;
+          return s + f.totalCost + driverWage;
+        }, 0),
+    [fleetLogs, rangeFrom, rangeTo],
+  );
 
-  const ledgerLink =
-    periodMode === 'month' ? `/ledger?month=${encodeURIComponent(monthKey)}` : '/ledger';
+  const allLedgerTotals = useMemo(() => sumLedgerTotals(mergedLedger), [mergedLedger]);
 
   const onMonthChange = (value: string) => {
     if (!isMonthKey(value)) return;
     setMonthKey(value);
   };
 
-  const cards = [
-    {
-      label: `รายรับ · ${periodLabel}`,
-      value: formatMoney(periodTotals.incomeTotal),
-      to: ledgerLink,
-      suffix: 'บาท',
-    },
-    {
-      label: `รายจ่าย · ${periodLabel}`,
-      value: formatMoney(periodTotals.expenseTotal),
-      to: ledgerLink,
-      suffix: 'บาท',
-    },
-    { label: 'รออนุมัติเบิก', value: String(pendingReimb), to: '/reimbursements', suffix: 'รายการ' },
-    {
-      label: `ต้นทุนรถ · ${periodLabel}`,
-      value: formatMoney(fleetCost),
-      to: '/fleet',
-      suffix: 'บาท',
-    },
-  ];
-
   return (
-    <div className="mx-auto max-w-6xl space-y-6">
+    <div className="mx-auto max-w-7xl space-y-6">
       <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
         <div>
-          <h2 className="text-2xl font-semibold tracking-tight text-ink">แดชบอร์ด</h2>
-          <p className="mt-2 text-sm text-muted">ยินดีต้อนรับ {user?.displayName}</p>
+          <h2 className="text-2xl font-semibold tracking-tight text-ink">
+            สรุปภาพรวมค่าใช้จ่ายและผลการดำเนินงาน
+          </h2>
+          <p className="mt-1 text-sm text-muted">
+            ยินดีต้อนรับ {user?.displayName} · คำนวณอัตโนมัติจากทุกหน้าแบบเรียลไทม์ (ไม่นับข้อมูลซ้ำ)
+          </p>
         </div>
 
         <Card className="w-full space-y-3 p-3 lg:max-w-xl">
@@ -151,7 +265,7 @@ export default function DashboardPage() {
               className="min-h-10"
               onClick={() => setPeriodMode('month')}
             >
-              รายเดือน
+              รายเดือน (ภาพรวมครบทุกหมวด)
             </Button>
             <Button
               type="button"
@@ -166,7 +280,7 @@ export default function DashboardPage() {
           </div>
 
           {periodMode === 'month' ? (
-            <Field id="dash-month" label="เดือน">
+            <Field id="dash-month" label="ประจำเดือน">
               <div className="flex flex-nowrap items-center gap-2">
                 <Button
                   type="button"
@@ -233,37 +347,364 @@ export default function DashboardPage() {
       </div>
 
       {error ? <p className="text-sm text-destructive">{error}</p> : null}
-      {loading ? <p className="text-sm text-muted">กำลังโหลด…</p> : null}
+      {loading ? <p className="text-sm text-muted">กำลังโหลดภาพรวม…</p> : null}
 
-      <Link to="/ledger" className="block">
-        <Card className="border-accent/30 bg-sky-50/60 p-6 transition-colors hover:border-accent/50">
-          <p className="text-xs font-medium uppercase tracking-wide text-muted">
-            เงินคงเหลือในบัญชี (ควรมี)
-          </p>
-          <p className="mt-3 text-3xl font-semibold tabular-nums text-ink sm:text-4xl">
-            {formatMoney(allTotals.incomeTotal - allTotals.expenseTotal)}
-            <span className="ml-2 text-base font-normal text-muted">บาท</span>
-          </p>
-          <p className="mt-3 text-sm text-muted">
-            จากรายรับรวม {formatMoney(allTotals.incomeTotal)} − รายจ่ายรวม{' '}
-            {formatMoney(allTotals.expenseTotal)} ทุกเดือน
-          </p>
-        </Card>
-      </Link>
-
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        {cards.map((c) => (
-          <Link key={c.label} to={c.to} className="block">
-            <Card className="h-full p-5 transition-colors hover:border-accent/40">
-              <p className="text-xs font-medium uppercase tracking-wide text-muted">{c.label}</p>
+      {periodMode === 'range' ? (
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <Link to="/ledger" className="block">
+            <Card className="h-full p-5 hover:border-accent/40">
+              <p className="text-xs font-medium uppercase tracking-wide text-muted">รายรับ ({rangeFrom} → {rangeTo})</p>
               <p className="mt-3 text-2xl font-semibold tabular-nums text-ink">
-                {c.value}
-                <span className="ml-1 text-sm font-normal text-muted">{c.suffix}</span>
+                {formatMoney(rangeTotals.incomeTotal)} <span className="text-sm font-normal text-muted">บาท</span>
               </p>
             </Card>
           </Link>
-        ))}
-      </div>
+          <Link to="/ledger" className="block">
+            <Card className="h-full p-5 hover:border-accent/40">
+              <p className="text-xs font-medium uppercase tracking-wide text-muted">รายจ่ายสมุดบัญชี</p>
+              <p className="mt-3 text-2xl font-semibold tabular-nums text-ink">
+                {formatMoney(rangeTotals.expenseTotal)} <span className="text-sm font-normal text-muted">บาท</span>
+              </p>
+            </Card>
+          </Link>
+          <Link to="/fleet" className="block">
+            <Card className="h-full p-5 hover:border-accent/40">
+              <p className="text-xs font-medium uppercase tracking-wide text-muted">ต้นทุนรถแมคโครและรถดั๊ม</p>
+              <p className="mt-3 text-2xl font-semibold tabular-nums text-ink">
+                {formatMoney(rangeFleetCost)} <span className="text-sm font-normal text-muted">บาท</span>
+              </p>
+            </Card>
+          </Link>
+          <Link to="/reimbursements" className="block">
+            <Card className="h-full p-5 hover:border-accent/40">
+              <p className="text-xs font-medium uppercase tracking-wide text-muted">รออนุมัติเบิก</p>
+              <p className="mt-3 text-2xl font-semibold tabular-nums text-ink">
+                {pendingReimb} <span className="text-sm font-normal text-muted">รายการ</span>
+              </p>
+            </Card>
+          </Link>
+        </div>
+      ) : (
+        <>
+          {/* Top 5 Executive KPI Cards matching Sheet 1 สรุปภาพรวม */}
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
+            <Card className="border-slate-900/20 bg-slate-900 p-5 text-white sm:col-span-2 xl:col-span-1">
+              <p className="text-xs font-medium uppercase tracking-wide text-slate-300">
+                ยอดรวมค่าใช้จ่ายทั้งสิ้น
+              </p>
+              <p className="mt-2 text-2xl font-semibold tabular-nums">
+                {formatMoney(overview.grandTotal)}
+              </p>
+              <p className="mt-1 text-xs text-slate-300">
+                {formatMonthLabel(monthKey)} · เฉลี่ย {formatMoney(overview.grandTotal / overview.daysCount)} / วัน
+              </p>
+            </Card>
+
+            <Link to={`/payroll?month=${encodeURIComponent(monthKey)}`} className="block">
+              <Card className="h-full p-5 transition-colors hover:border-accent/40">
+                <p className="text-xs font-medium uppercase tracking-wide text-muted">ค่าแรง & เงินเดือน</p>
+                <p className="mt-2 text-2xl font-semibold tabular-nums text-ink">
+                  {formatMoney(overview.payroll.totalEarnings)}
+                </p>
+                <p className="mt-1 text-xs text-muted">
+                  {overview.payroll.totalPeople} คน · {formatMoney(overview.payroll.totalDays)} วัน
+                </p>
+              </Card>
+            </Link>
+
+            <Link to={`/fleet?month=${encodeURIComponent(monthKey)}`} className="block">
+              <Card className="h-full p-5 transition-colors hover:border-accent/40">
+                <p className="text-xs font-medium uppercase tracking-wide text-muted">ต้นทุนรถแมคโครและรถดั๊ม</p>
+                <p className="mt-2 text-2xl font-semibold tabular-nums text-ink">
+                  {formatMoney(overview.fleet.totalCost)}
+                </p>
+                <p className="mt-1 text-xs text-muted">
+                  รถขุด {overview.fleet.excavator.machineCount} คัน (ค่าเช่า + ค่าคนขับ + OT) + รถบรรทุก
+                </p>
+              </Card>
+            </Link>
+
+            <Link to={`/fuel?month=${encodeURIComponent(monthKey)}`} className="block">
+              <Card className="h-full p-5 transition-colors hover:border-accent/40">
+                <p className="text-xs font-medium uppercase tracking-wide text-muted">
+                  {overview.fuel.salesOutAmount > 0 ? 'ค่าน้ำมันเชื้อเพลิง (ซื้อสุทธิ)' : 'ค่าน้ำมันเชื้อเพลิง (รวม)'}
+                </p>
+                <p className="mt-2 text-2xl font-semibold tabular-nums text-ink">
+                  {formatMoney(overview.fuel.netAmount)}
+                </p>
+                <p className="mt-1 text-xs text-muted">
+                  {overview.fuel.salesOutAmount > 0
+                    ? `สุทธิ ${formatMoney(overview.fuel.netLiters)} ลิตร · ขายออก ${formatMoney(overview.fuel.salesOutAmount)} บ.`
+                    : `${formatMoney(overview.fuel.totalLiters)} ลิตร · ${overview.fuel.count} รายการ`}
+                </p>
+              </Card>
+            </Link>
+
+            <Link to={`/ledger?month=${encodeURIComponent(monthKey)}`} className="block">
+              <Card className="h-full p-5 transition-colors hover:border-accent/40">
+                <p className="text-xs font-medium uppercase tracking-wide text-muted">ค่าใช้จ่ายทั่วไป แยกหมวด</p>
+                <p className="mt-2 text-2xl font-semibold tabular-nums text-ink">
+                  {formatMoney(overview.general.totalAmount)}
+                </p>
+                <p className="mt-1 text-xs text-muted">
+                  {overview.general.count} รายการ · {overview.general.byCategory.length} หมวดหมู่
+                </p>
+              </Card>
+            </Link>
+          </div>
+
+          {/* Row 1 Breakdown: Payroll + Fleet */}
+          <div className="grid gap-6 xl:grid-cols-2">
+            <Card className="overflow-hidden p-0">
+              <div className="flex items-center justify-between border-b border-border px-4 py-3">
+                <div>
+                  <h3 className="text-sm font-semibold text-ink">ค่าตอบแทนบุคลากร · {formatMonthLabel(monthKey)}</h3>
+                  <p className="text-xs text-muted">ดึงจากตารางคนงานรายวัน (ไม่รวมคนขับรถแม็คโคร) และพนักงานประจำรายเดือน</p>
+                </div>
+                <Link to={`/payroll?month=${encodeURIComponent(monthKey)}`} className="text-xs font-medium text-accent hover:underline">
+                  เปิดหน้าเงินเดือน →
+                </Link>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="min-w-full text-left text-xs sm:text-sm">
+                  <thead className="border-b border-border bg-slate-50 text-xs text-muted">
+                    <tr>
+                      <th className="px-3 py-2 font-medium">หมวดหมู่ค่าตอบแทน</th>
+                      <th className="px-3 py-2 font-medium">งวด</th>
+                      <th className="px-3 py-2 text-right font-medium">คน</th>
+                      <th className="px-3 py-2 text-right font-medium">วัน</th>
+                      <th className="px-3 py-2 text-right font-medium">รวมเงินได้</th>
+                      <th className="px-3 py-2 text-right font-medium">จ่ายสุทธิ</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {[overview.payroll.dailyP1, overview.payroll.dailyP2, overview.payroll.monthly].map((row) => (
+                      <tr key={row.label} className="border-b border-border">
+                        <td className="px-3 py-2 font-medium text-ink">{row.label}</td>
+                        <td className="px-3 py-2 text-muted">{row.periodLabel}</td>
+                        <td className="px-3 py-2 text-right tabular-nums">{row.peopleCount}</td>
+                        <td className="px-3 py-2 text-right tabular-nums">
+                          {row.workDays != null ? formatMoney(row.workDays) : '—'}
+                        </td>
+                        <td className="px-3 py-2 text-right tabular-nums">{formatMoney(row.totalEarnings)}</td>
+                        <td className="px-3 py-2 text-right tabular-nums text-muted">{formatMoney(row.netPay)}</td>
+                      </tr>
+                    ))}
+                    <tr className="bg-slate-50 font-semibold text-ink">
+                      <td className="px-3 py-2.5" colSpan={2}>รวมค่าตอบแทนบุคลากร</td>
+                      <td className="px-3 py-2.5 text-right tabular-nums">{overview.payroll.totalPeople}</td>
+                      <td className="px-3 py-2.5 text-right tabular-nums">{formatMoney(overview.payroll.totalDays)}</td>
+                      <td className="px-3 py-2.5 text-right tabular-nums">{formatMoney(overview.payroll.totalEarnings)}</td>
+                      <td className="px-3 py-2.5 text-right tabular-nums">{formatMoney(overview.payroll.totalNetPay)}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              {overview.payroll.totalAdvances > 0 ? (
+                <p className="border-t border-border bg-slate-50/50 px-4 py-2 text-xs text-muted">
+                  หมายเหตุ: รวมเบิกล่วงหน้า {formatMoney(overview.payroll.totalAdvances)} บาท · ภาพรวมใช้ยอดรวมเงินได้ ({formatMoney(overview.payroll.totalEarnings)} บาท) เป็นต้นทุนจริงของเดือน
+                </p>
+              ) : null}
+            </Card>
+
+            <Card className="overflow-hidden p-0">
+              <div className="flex items-center justify-between border-b border-border px-4 py-3">
+                <div>
+                  <h3 className="text-sm font-semibold text-ink">ต้นทุนรถแมคโครและรถดั๊ม · {formatMonthLabel(monthKey)}</h3>
+                  <p className="text-xs text-muted">ค่าเช่ารถขุด + ค่าคนขับ + OT คนขับรถแม็คโคร + รถบรรทุกเหมาวัน/รายเที่ยว</p>
+                </div>
+                <Link to={`/fleet?month=${encodeURIComponent(monthKey)}`} className="text-xs font-medium text-accent hover:underline">
+                  เปิดหน้าต้นทุนรถ →
+                </Link>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="min-w-full text-left text-xs sm:text-sm">
+                  <thead className="border-b border-border bg-slate-50 text-xs text-muted">
+                    <tr>
+                      <th className="px-3 py-2 font-medium">ประเภทเครื่องจักร / ขนส่ง</th>
+                      <th className="px-3 py-2 font-medium">รูปแบบ</th>
+                      <th className="px-3 py-2 text-right font-medium">เฉลี่ย</th>
+                      <th className="px-3 py-2 text-right font-medium">รวมเป็นเงิน</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {[
+                      overview.fleet.excavator,
+                      overview.fleet.truckDailyP1,
+                      overview.fleet.truckDailyP2,
+                      overview.fleet.truckTrips,
+                    ].map((row) => (
+                      <tr key={row.label} className="border-b border-border">
+                        <td className="px-3 py-2 font-medium text-ink">{row.label}</td>
+                        <td className="px-3 py-2 text-muted">
+                          {row.unitLabel === 'เที่ยว' && row.units > 0
+                            ? `${row.detail} (${formatMoney(row.units)} เที่ยว)`
+                            : row.detail}
+                        </td>
+                        <td className="px-3 py-2 text-right tabular-nums text-muted">
+                          {row.avgRate > 0 ? formatMoney(row.avgRate) : '—'}
+                        </td>
+                        <td className="px-3 py-2 text-right tabular-nums">{formatMoney(row.totalCost)}</td>
+                      </tr>
+                    ))}
+                    <tr className="bg-slate-50 font-semibold text-ink">
+                      <td className="px-3 py-2.5" colSpan={2}>รวมต้นทุนรถแมคโครและรถดั๊ม</td>
+                      <td className="px-3 py-2.5 text-right">—</td>
+                      <td className="px-3 py-2.5 text-right tabular-nums">{formatMoney(overview.fleet.totalCost)}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              {overview.fleet.excavator.driverOtAmount > 0 || overview.fleet.excavator.refDriverWage > 0 ? (
+                <p className="border-t border-border bg-slate-50/50 px-4 py-2 text-xs text-muted">
+                  รวมในยอดรถขุดแล้ว: ค่าเช่ารถ {formatMoney(overview.fleet.excavator.rentalCost)} บาท
+                  {overview.fleet.excavator.refDriverWage > 0
+                    ? ` + ค่าคนขับรถขุด ${formatMoney(overview.fleet.excavator.refDriverWage)} บาท`
+                    : null}
+                  {overview.fleet.excavator.driverOtAmount > 0
+                    ? ` + OT คนขับ ${formatMoney(overview.fleet.excavator.driverOtAmount)} บาท (${formatMoney(overview.fleet.excavator.driverOtHours)} ชม.)`
+                    : null}
+                  {' · ไม่นับซ้ำในหมวดค่าแรงคนงานรายวัน'}
+                </p>
+              ) : null}
+            </Card>
+          </div>
+
+          {/* Row 2 Breakdown: General Expense Categories + Cost Structure Ranking */}
+          <div className="grid gap-6 xl:grid-cols-2">
+            <Card className="overflow-hidden p-0">
+              <div className="flex items-center justify-between border-b border-border px-4 py-3">
+                <div>
+                  <h3 className="text-sm font-semibold text-ink">ค่าใช้จ่ายทั่วไปแยกหมวดหมู่ · {formatMonthLabel(monthKey)}</h3>
+                  <p className="text-xs text-muted">ดึงจากหน้ารายรับ-รายจ่าย (ไม่รวมหมวดน้ำมันที่แยกสรุปแล้ว)</p>
+                </div>
+                <Link to={`/ledger?month=${encodeURIComponent(monthKey)}`} className="text-xs font-medium text-accent hover:underline">
+                  ดูทั้งหมด →
+                </Link>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="min-w-full text-left text-xs sm:text-sm">
+                  <thead className="border-b border-border bg-slate-50 text-xs text-muted">
+                    <tr>
+                      <th className="px-3 py-2 font-medium">หมวดหมู่</th>
+                      <th className="px-3 py-2 text-right font-medium">รายการ</th>
+                      <th className="px-3 py-2 text-right font-medium">สัดส่วน</th>
+                      <th className="px-3 py-2 text-right font-medium">ยอดรวม (บาท)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {overview.general.byCategory.length === 0 ? (
+                      <tr>
+                        <td colSpan={4} className="px-4 py-6 text-center text-muted">
+                          ยังไม่มีค่าใช้จ่ายทั่วไปในเดือนนี้
+                        </td>
+                      </tr>
+                    ) : (
+                      overview.general.byCategory.map((cat) => (
+                        <tr key={cat.categoryId} className="border-b border-border hover:bg-slate-50/60">
+                          <td className="px-3 py-2">
+                            <Link
+                              to={`/ledger?month=${encodeURIComponent(monthKey)}&category=${encodeURIComponent(cat.categoryId)}`}
+                              className="font-medium text-ink hover:underline"
+                            >
+                              {cat.categoryName}
+                            </Link>
+                          </td>
+                          <td className="px-3 py-2 text-right tabular-nums text-muted">{cat.count}</td>
+                          <td className="px-3 py-2 text-right tabular-nums text-muted">{pct(cat.share)}</td>
+                          <td className="px-3 py-2 text-right tabular-nums font-medium">{formatMoney(cat.amount)}</td>
+                        </tr>
+                      ))
+                    )}
+                    <tr className="bg-slate-50 font-semibold text-ink">
+                      <td className="px-3 py-2.5">รวมค่าใช้จ่ายทั่วไปทั้งสิ้น</td>
+                      <td className="px-3 py-2.5 text-right tabular-nums">{overview.general.count}</td>
+                      <td className="px-3 py-2.5 text-right tabular-nums">100.0%</td>
+                      <td className="px-3 py-2.5 text-right tabular-nums">{formatMoney(overview.general.totalAmount)}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </Card>
+
+            <Card className="overflow-hidden p-0">
+              <div className="flex items-center justify-between border-b border-border px-4 py-3">
+                <div>
+                  <h3 className="text-sm font-semibold text-ink">จัดอันดับโครงสร้างต้นทุนหลัก · {formatMonthLabel(monthKey)}</h3>
+                  <p className="text-xs text-muted">สัดส่วนและค่าเฉลี่ยต่อวัน ({overview.daysCount} วัน)</p>
+                </div>
+                <Link to={`/fuel?month=${encodeURIComponent(monthKey)}`} className="text-xs font-medium text-accent hover:underline">
+                  เปิดหน้าน้ำมัน →
+                </Link>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="min-w-full text-left text-xs sm:text-sm">
+                  <thead className="border-b border-border bg-slate-50 text-xs text-muted">
+                    <tr>
+                      <th className="px-3 py-2 font-medium">อันดับ</th>
+                      <th className="px-3 py-2 font-medium">หมวดหมู่หลัก</th>
+                      <th className="px-3 py-2 text-right font-medium">จำนวนเงิน</th>
+                      <th className="px-3 py-2 text-right font-medium">สัดส่วน</th>
+                      <th className="px-3 py-2 text-right font-medium">เฉลี่ย/วัน</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {overview.rankings.map((row) => (
+                      <tr key={row.key} className="border-b border-border hover:bg-slate-50/60">
+                        <td className="px-3 py-2 whitespace-nowrap text-muted">อันดับ {row.rank}</td>
+                        <td className="px-3 py-2">
+                          <Link to={row.to} className="font-medium text-ink hover:underline">
+                            {row.label}
+                          </Link>
+                          <p className="text-xs text-muted">{row.note}</p>
+                        </td>
+                        <td className="px-3 py-2 text-right tabular-nums font-medium">{formatMoney(row.amount)}</td>
+                        <td className="px-3 py-2 text-right tabular-nums text-muted">{pct(row.share)}</td>
+                        <td className="px-3 py-2 text-right tabular-nums text-muted">{formatMoney(row.avgPerDay)}</td>
+                      </tr>
+                    ))}
+                    <tr className="bg-slate-50 font-semibold text-ink">
+                      <td className="px-3 py-2.5" colSpan={2}>รวมค่าใช้จ่ายดำเนินงานทั้งสิ้น</td>
+                      <td className="px-3 py-2.5 text-right tabular-nums">{formatMoney(overview.grandTotal)}</td>
+                      <td className="px-3 py-2.5 text-right tabular-nums">100.0%</td>
+                      <td className="px-3 py-2.5 text-right tabular-nums">
+                        {formatMoney(overview.grandTotal / overview.daysCount)}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </Card>
+          </div>
+
+          {/* Account cash balance & Reimbursements */}
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Link to="/ledger" className="block">
+              <Card className="border-accent/30 bg-sky-50/60 p-5 transition-colors hover:border-accent/50">
+                <p className="text-xs font-medium uppercase tracking-wide text-muted">
+                  เงินคงเหลือในสมุดบัญชีสะสม (ทุกเดือน)
+                </p>
+                <p className="mt-2 text-2xl font-semibold tabular-nums text-ink">
+                  {formatMoney(allLedgerTotals.incomeTotal - allLedgerTotals.expenseTotal)}
+                  <span className="ml-2 text-sm font-normal text-muted">บาท</span>
+                </p>
+                <p className="mt-1 text-xs text-muted">
+                  รายรับรวม {formatMoney(allLedgerTotals.incomeTotal)} − รายจ่ายรวม {formatMoney(allLedgerTotals.expenseTotal)}
+                </p>
+              </Card>
+            </Link>
+            <Link to="/reimbursements" className="block">
+              <Card className="p-5 transition-colors hover:border-accent/40">
+                <p className="text-xs font-medium uppercase tracking-wide text-muted">รออนุมัติเบิกสำรองจ่าย</p>
+                <p className="mt-2 text-2xl font-semibold tabular-nums text-ink">
+                  {pendingReimb} <span className="text-sm font-normal text-muted">รายการ</span>
+                </p>
+                <p className="mt-1 text-xs text-muted">คลิกเพื่อตรวจสอบและอนุมัติรายการสำรองจ่าย</p>
+              </Card>
+            </Link>
+          </div>
+        </>
+      )}
     </div>
   );
 }

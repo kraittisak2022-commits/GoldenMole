@@ -1,4 +1,4 @@
-import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { listEmployees } from '../data/employees';
 import {
   deleteSalaryAdvance,
@@ -8,10 +8,13 @@ import {
 import {
   collectMonthKeys,
   currentMonthKey,
+  defaultActiveMonth,
+  defaultDateForMonth,
   formatMonthLabel,
   isMonthKey,
   shiftMonth,
 } from '../lib/ledgerMonth';
+import { sortEmployeesDriversLast } from '../lib/workSchedule';
 import type { FaEmployee, FaSalaryAdvance } from '../types';
 import { EMPLOYEE_TYPE_LABEL, formatMoney } from '../types';
 import Button from './ui/Button';
@@ -23,8 +26,6 @@ import Modal from './ui/Modal';
 import MoneyInput from './ui/MoneyInput';
 import Select from './ui/Select';
 
-const today = () => new Date().toISOString().slice(0, 10);
-
 type Props = {
   onError: (message: string) => void;
   reloadToken?: number;
@@ -35,11 +36,15 @@ export default function SalaryAdvancesPanel({ onError, reloadToken = 0, onChange
   const [rows, setRows] = useState<FaSalaryAdvance[]>([]);
   const [employees, setEmployees] = useState<FaEmployee[]>([]);
   const [monthKey, setMonthKey] = useState(() => currentMonthKey());
+  const monthResolvedRef = useRef(false);
   const [loading, setLoading] = useState(true);
   const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState<FaSalaryAdvance | null>(null);
   const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const [formError, setFormError] = useState('');
 
-  const [advanceDate, setAdvanceDate] = useState(today());
+  const [advanceDate, setAdvanceDate] = useState(() => defaultDateForMonth(currentMonthKey()));
   const [employeeId, setEmployeeId] = useState('');
   const [amount, setAmount] = useState<number | ''>('');
   const [notes, setNotes] = useState('');
@@ -59,51 +64,122 @@ export default function SalaryAdvancesPanel({ onError, reloadToken = 0, onChange
     [monthRows],
   );
 
-  const reload = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [a, e] = await Promise.all([listSalaryAdvances(), listEmployees()]);
-      setRows(a);
-      setEmployees(e);
-      if (!employeeId && e[0]) setEmployeeId(e[0].id);
-      const months = collectMonthKeys(a.map((x) => x.advanceDate), currentMonthKey());
-      setMonthKey((prev) => (months.includes(prev) ? prev : months[0] || currentMonthKey()));
-    } catch (err) {
-      onError(err instanceof Error ? err.message : 'โหลดรายการเบิกไม่สำเร็จ');
-    } finally {
-      setLoading(false);
-    }
-  }, [onError, employeeId]);
+  const reload = useCallback(
+    async (opts?: { silent?: boolean }) => {
+      if (!opts?.silent) setLoading(true);
+      try {
+        const [a, e] = await Promise.all([listSalaryAdvances(), listEmployees()]);
+        const sortedEmps = sortEmployeesDriversLast(e);
+        setRows(a);
+        setEmployees(sortedEmps);
+        setEmployeeId((prev) =>
+          prev && sortedEmps.some((emp) => emp.id === prev) ? prev : sortedEmps[0]?.id || '',
+        );
+        if (!monthResolvedRef.current) {
+          monthResolvedRef.current = true;
+          const dates = a.map((x) => x.advanceDate);
+          setMonthKey((prev) =>
+            a.some((x) => x.advanceDate.startsWith(prev))
+              ? prev
+              : defaultActiveMonth(dates, currentMonthKey()),
+          );
+        }
+      } catch (err) {
+        onError(err instanceof Error ? err.message : 'โหลดรายการเบิกไม่สำเร็จ');
+      } finally {
+        if (!opts?.silent) setLoading(false);
+      }
+    },
+    [onError],
+  );
 
   useEffect(() => {
-    void reload();
+    void reload({ silent: monthResolvedRef.current });
   }, [reload, reloadToken]);
 
   const onMonthChange = (value: string) => {
     if (!isMonthKey(value)) return;
+    monthResolvedRef.current = true;
     setMonthKey(value);
+  };
+
+  const openCreate = () => {
+    setEditing(null);
+    setAdvanceDate(defaultDateForMonth(monthKey));
+    setEmployeeId((prev) =>
+      prev && employees.some((emp) => emp.id === prev) ? prev : employees[0]?.id || '',
+    );
+    setAmount('');
+    setNotes('');
+    setFormError('');
+    setOpen(true);
+  };
+
+  const openEdit = (row: FaSalaryAdvance) => {
+    setEditing(row);
+    setAdvanceDate(row.advanceDate);
+    setEmployeeId(row.employeeId);
+    setAmount(row.amount);
+    setNotes(row.notes || '');
+    setFormError('');
+    setOpen(true);
   };
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    const emp = employees.find((x) => x.id === employeeId);
-    if (!emp || amount === '' || Number(amount) < 0) return;
+    const matchedEmp = employees.find((x) => x.id === employeeId);
+    const targetEmp =
+      matchedEmp ||
+      (editing && editing.employeeId === employeeId
+        ? { id: editing.employeeId, name: editing.employeeName }
+        : null);
+
+    if (!advanceDate) {
+      setFormError('กรุณาระบุวันที่เบิก');
+      return;
+    }
+    if (!targetEmp) {
+      setFormError('กรุณาเลือกรายชื่อคนเบิก');
+      return;
+    }
+    const amt = Number(amount);
+    if (amount === '' || !Number.isFinite(amt) || amt <= 0) {
+      setFormError('กรุณาระบุจำนวนเงินที่เบิกมากกว่า 0');
+      return;
+    }
+
     setBusy(true);
+    setFormError('');
+    onError('');
     try {
       await saveSalaryAdvance({
+        id: editing?.id,
         advanceDate,
-        employeeId: emp.id,
-        employeeName: emp.name,
-        amount: Number(amount),
+        employeeId: targetEmp.id,
+        employeeName: targetEmp.name,
+        amount: amt,
         notes,
       });
+      const savedMonth = advanceDate.slice(0, 7);
+      if (isMonthKey(savedMonth)) {
+        monthResolvedRef.current = true;
+        setMonthKey(savedMonth);
+      }
+      setMessage(
+        editing
+          ? `แก้ไขรายการเบิกของ ${targetEmp.name} (${formatMoney(amt)} บาท) วันที่ ${advanceDate} แล้ว`
+          : `บันทึกเบิกเงินของ ${targetEmp.name} (${formatMoney(amt)} บาท) วันที่ ${advanceDate} แล้ว`,
+      );
       setOpen(false);
+      setEditing(null);
       setAmount('');
       setNotes('');
-      await reload();
+      await reload({ silent: true });
       onChanged?.();
     } catch (err) {
-      onError(err instanceof Error ? err.message : 'บันทึกเบิกไม่สำเร็จ');
+      const msg = err instanceof Error ? err.message : 'บันทึกเบิกไม่สำเร็จ';
+      setFormError(msg);
+      onError(msg);
     } finally {
       setBusy(false);
     }
@@ -114,7 +190,8 @@ export default function SalaryAdvancesPanel({ onError, reloadToken = 0, onChange
     if (!ok) return;
     try {
       await deleteSalaryAdvance(row.id);
-      await reload();
+      setMessage(`ลบรายการเบิกของ ${row.employeeName} วันที่ ${row.advanceDate} แล้ว`);
+      await reload({ silent: true });
       onChanged?.();
     } catch (err) {
       onError(err instanceof Error ? err.message : 'ลบรายการเบิกไม่สำเร็จ');
@@ -143,64 +220,90 @@ export default function SalaryAdvancesPanel({ onError, reloadToken = 0, onChange
       key: 'actions',
       header: '',
       render: (r) => (
-        <Button variant="ghost" className="min-h-9 px-2 text-destructive" onClick={() => void onDelete(r)}>
-          ลบ
-        </Button>
+        <div className="flex justify-end gap-1">
+          <Button
+            variant="ghost"
+            className="min-h-9 px-2"
+            aria-label={`แก้ไขรายการเบิก ${r.employeeName}`}
+            onClick={() => openEdit(r)}
+          >
+            แก้ไข
+          </Button>
+          <Button
+            variant="ghost"
+            className="min-h-9 px-2 text-destructive"
+            aria-label={`ลบรายการเบิก ${r.employeeName}`}
+            onClick={() => void onDelete(r)}
+          >
+            ลบ
+          </Button>
+        </div>
       ),
     },
   ];
 
+  const editingEmployeeMissing =
+    editing && !employees.some((emp) => emp.id === editing.employeeId);
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <Card className="flex-1 p-4">
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              type="button"
-              variant="secondary"
-              className="min-h-11 min-w-11 px-0"
-              aria-label="เดือนก่อน"
-              onClick={() => onMonthChange(shiftMonth(monthKey, -1))}
-            >
-              ‹
-            </Button>
-            <Select
-              value={monthOptions.includes(monthKey) ? monthKey : monthOptions[0] || monthKey}
-              onChange={(e) => onMonthChange(e.target.value)}
-              aria-label="เดือนรายการเบิก"
-            >
-              {!monthOptions.includes(monthKey) ? (
-                <option value={monthKey}>{formatMonthLabel(monthKey)}</option>
-              ) : null}
-              {monthOptions.map((m) => (
-                <option key={m} value={m}>
-                  {formatMonthLabel(m)}
-                </option>
-              ))}
-            </Select>
-            <Button
-              type="button"
-              variant="secondary"
-              className="min-h-11 min-w-11 px-0"
-              aria-label="เดือนถัดไป"
-              disabled={
-                shiftMonth(monthKey, 1) > currentMonthKey() &&
-                !monthOptions.includes(shiftMonth(monthKey, 1))
-              }
-              onClick={() => onMonthChange(shiftMonth(monthKey, 1))}
-            >
-              ›
-            </Button>
-            <span className="text-sm text-muted">{formatMonthLabel(monthKey)}</span>
+        <Card className="flex-1 p-3 sm:px-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="inline-flex flex-nowrap items-center gap-1.5">
+              <Button
+                type="button"
+                variant="secondary"
+                className="min-h-10 min-w-10 shrink-0 px-0"
+                aria-label="เดือนก่อน"
+                onClick={() => onMonthChange(shiftMonth(monthKey, -1))}
+              >
+                ‹
+              </Button>
+              <Select
+                className="min-h-10 w-auto min-w-[10.5rem] py-2 font-medium"
+                value={monthKey}
+                onChange={(e) => onMonthChange(e.target.value)}
+                aria-label="เดือนรายการเบิก"
+              >
+                {!monthOptions.includes(monthKey) ? (
+                  <option value={monthKey}>{formatMonthLabel(monthKey)}</option>
+                ) : null}
+                {monthOptions.map((m) => (
+                  <option key={m} value={m}>
+                    {formatMonthLabel(m)}
+                  </option>
+                ))}
+              </Select>
+              <Button
+                type="button"
+                variant="secondary"
+                className="min-h-10 min-w-10 shrink-0 px-0"
+                aria-label="เดือนถัดไป"
+                disabled={
+                  shiftMonth(monthKey, 1) > currentMonthKey() &&
+                  !monthOptions.includes(shiftMonth(monthKey, 1))
+                }
+                onClick={() => onMonthChange(shiftMonth(monthKey, 1))}
+              >
+                ›
+              </Button>
+            </div>
+            <p className="text-sm text-muted">
+              รวมเบิกเดือนนี้:{' '}
+              <span className="font-semibold tabular-nums text-ink">{formatMoney(monthTotal)}</span> บาท ·{' '}
+              {monthRows.length} รายการ
+            </p>
           </div>
-          <p className="mt-2 text-sm text-muted">
-            รวมเบิกเดือนนี้:{' '}
-            <span className="font-semibold tabular-nums text-ink">{formatMoney(monthTotal)}</span> บาท ·{' '}
-            {monthRows.length} รายการ
-          </p>
         </Card>
-        <Button onClick={() => setOpen(true)}>บันทึกเบิกเงิน</Button>
+        <Button onClick={openCreate}>บันทึกเบิกเงิน</Button>
       </div>
+
+      {message ? (
+        <p role="status" className="text-sm text-accent">
+          {message}
+        </p>
+      ) : null}
 
       {loading ? (
         <p className="text-sm text-muted">กำลังโหลด…</p>
@@ -215,7 +318,7 @@ export default function SalaryAdvancesPanel({ onError, reloadToken = 0, onChange
 
       <Modal
         open={open}
-        title="บันทึกรายการเบิกเงิน"
+        title={editing ? 'แก้ไขรายการเบิกเงิน' : 'บันทึกรายการเบิกเงิน'}
         onClose={() => !busy && setOpen(false)}
         footer={
           <>
@@ -223,12 +326,17 @@ export default function SalaryAdvancesPanel({ onError, reloadToken = 0, onChange
               ยกเลิก
             </Button>
             <Button type="submit" form="adv-form" disabled={busy}>
-              บันทึก
+              {editing ? 'บันทึกการแก้ไข' : 'บันทึก'}
             </Button>
           </>
         }
       >
-        <form id="adv-form" className="space-y-4" onSubmit={submit}>
+        <form id="adv-form" className="space-y-4" onSubmit={submit} noValidate>
+          {formError ? (
+            <p role="alert" className="text-sm text-destructive">
+              {formError}
+            </p>
+          ) : null}
           <Field id="adv-date" label="วันที่เบิก">
             <Input
               id="adv-date"
@@ -245,14 +353,19 @@ export default function SalaryAdvancesPanel({ onError, reloadToken = 0, onChange
               onChange={(e) => setEmployeeId(e.target.value)}
               required
             >
-              {employees.length === 0 ? (
+              {employees.length === 0 && !editingEmployeeMissing ? (
                 <option value="">ยังไม่มีพนักงาน — เพิ่มในตารางการทำงานก่อน</option>
               ) : (
-                employees.map((emp) => (
-                  <option key={emp.id} value={emp.id}>
-                    {emp.name} ({EMPLOYEE_TYPE_LABEL[emp.type]})
-                  </option>
-                ))
+                <>
+                  {editingEmployeeMissing ? (
+                    <option value={editing.employeeId}>{editing.employeeName} (ปิดใช้)</option>
+                  ) : null}
+                  {employees.map((emp) => (
+                    <option key={emp.id} value={emp.id}>
+                      {emp.name} ({EMPLOYEE_TYPE_LABEL[emp.type]})
+                    </option>
+                  ))}
+                </>
               )}
             </Select>
           </Field>

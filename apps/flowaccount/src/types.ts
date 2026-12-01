@@ -2,8 +2,10 @@ export type CategoryKind = 'income' | 'expense' | 'both';
 export type EntryType = 'income' | 'expense';
 export type LedgerSource = 'manual' | 'reimbursement' | 'payroll' | 'fleet';
 export type LedgerPaidBy = 'A' | 'B' | 'AB';
+export type PayrollPaymentMethod = 'cash' | 'transfer';
 export type EmployeeType = 'monthly' | 'daily' | 'daily_driver';
 export type ReimbursementStatus = 'pending' | 'approved' | 'rejected';
+export type LandDealStatus = 'negotiating' | 'deposited' | 'transferred' | 'cancelled';
 
 export interface FaCategory {
   id: string;
@@ -144,6 +146,120 @@ export interface FaFleetLog {
   createdAt?: string;
 }
 
+export const LAND_PROJECT_ZONES = [
+  'แม่เลียบ',
+  'วังมน',
+  'ค่ายวัง',
+  'บ้านฮ่าง',
+  'แม่สุข',
+] as const;
+
+export type LandAttachmentCategory = 'deed' | 'receipt' | 'contract' | 'photo' | 'other';
+
+export const LAND_ATTACHMENT_CATEGORY_LABEL: Record<LandAttachmentCategory, string> = {
+  deed: 'โฉนด / เอกสารสิทธิ์',
+  receipt: 'ใบเสร็จ / สลิปโอนเงิน',
+  contract: 'สัญญาซื้อขาย',
+  photo: 'ภาพถ่ายที่ดิน',
+  other: 'หลักฐานอื่นๆ',
+};
+
+export const LAND_ATTACHMENT_CATEGORIES: LandAttachmentCategory[] = [
+  'deed',
+  'receipt',
+  'contract',
+  'photo',
+  'other',
+];
+
+export interface FaLandAttachment {
+  id: string;
+  category: LandAttachmentCategory;
+  name: string;
+  mimeType: string;
+  sizeBytes?: number;
+  driveFileId?: string | null;
+  driveFolderId?: string | null;
+  viewUrl: string;
+  previewUrl?: string | null;
+  downloadUrl?: string | null;
+  thumbUrl?: string | null;
+  uploadedAt: string;
+  uploadedBy?: string | null;
+}
+
+export interface FaLandSaleInfo {
+  soldTo: string;
+  salePrice: number;
+  saleDate?: string | null;
+  saleNotes?: string;
+}
+
+export interface FaLandParcel {
+  titleDeedNo: string;
+  areaRai: number;
+  areaNgan: number;
+  areaSqWah: number;
+  previousOwner: string;
+  previousOwnerNickname?: string;
+  transferFeeTax: number;
+  projectZone?: string;
+  sale?: FaLandSaleInfo | null;
+  attachments?: FaLandAttachment[];
+}
+
+export interface FaLandDeal {
+  id: string;
+  dealDate: string;
+  projectZone: string;
+  previousOwner: string;
+  location: string;
+  titleDeedNo: string;
+  areaRai: number;
+  areaNgan: number;
+  areaSqWah: number;
+  mapUrl?: string | null;
+  purchasePrice: number;
+  paymentCash: number;
+  paymentTransfer: number;
+  depositCash: number;
+  depositTransfer: number;
+  depositAmount: number;
+  paymentDate?: string | null;
+  transferFeeTax: number;
+  totalExpense: number;
+  parcels: FaLandParcel[];
+  buyerName: string;
+  status: LandDealStatus;
+  transferDate?: string | null;
+  sale?: FaLandSaleInfo | null;
+  attachments: FaLandAttachment[];
+  notes: string;
+  createdBy?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export const LAND_DEAL_STATUS_LABEL: Record<LandDealStatus, string> = {
+  negotiating: 'เจรจา',
+  deposited: 'มัดจำแล้ว',
+  transferred: 'โอนเสร็จสิ้น',
+  cancelled: 'ยกเลิก',
+};
+
+export const LAND_DEAL_STATUS_ORDER: LandDealStatus[] = [
+  'negotiating',
+  'deposited',
+  'transferred',
+  'cancelled',
+];
+
+export const CATEGORY_KIND_LABEL: Record<CategoryKind, string> = {
+  income: 'รายรับ',
+  expense: 'รายจ่าย',
+  both: 'รับ/จ่าย',
+};
+
 export const EMPLOYEE_TYPE_LABEL: Record<EmployeeType, string> = {
   monthly: 'พนักงานรายเดือน',
   daily: 'พนักงานรายวัน (คนงาน)',
@@ -154,6 +270,11 @@ export const LEDGER_PAID_BY_LABEL: Record<LedgerPaidBy, string> = {
   A: 'A',
   B: 'B',
   AB: 'A และ B',
+};
+
+export const PAYROLL_PAYMENT_METHOD_LABEL: Record<PayrollPaymentMethod, string> = {
+  cash: 'เงินสด',
+  transfer: 'เงินโอน',
 };
 
 export function newId(prefix: string): string {

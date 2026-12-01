@@ -54,6 +54,16 @@ export function formatYearLabel(yearKey: string): string {
   return `ปี ${Number(yearKey) + 543}`;
 }
 
+/** Format YYYY-MM-DD as Thai short Buddhist date D/M/YY (e.g., 2026-10-01 -> 1/10/69). */
+export function formatThaiShortDate(isoDate: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec((isoDate || '').trim());
+  if (!match) return isoDate;
+  const buddhistYear = Number(match[1]) + 543;
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  return `${day}/${month}/${String(buddhistYear).slice(-2)}`;
+}
+
 /** Unique YYYY-MM from entry dates, newest first, always includes `fallback`. */
 export function collectMonthKeys(dates: string[], fallback: string): string[] {
   const set = new Set<string>();
@@ -63,6 +73,18 @@ export function collectMonthKeys(dates: string[], fallback: string): string[] {
     if (isMonthKey(key)) set.add(key);
   }
   return [...set].sort((a, b) => b.localeCompare(a));
+}
+
+/** Prefer `fallback` if it has data; otherwise pick the newest month with actual data. */
+export function defaultActiveMonth(dates: string[], fallback: string): string {
+  const withData = new Set<string>();
+  for (const date of dates) {
+    const key = date.slice(0, 7);
+    if (isMonthKey(key)) withData.add(key);
+  }
+  if (isMonthKey(fallback) && withData.has(fallback)) return fallback;
+  const sorted = [...withData].sort((a, b) => b.localeCompare(a));
+  return sorted[0] || fallback;
 }
 
 /** Unique YYYY from entry dates, newest first, always includes `fallback`. */

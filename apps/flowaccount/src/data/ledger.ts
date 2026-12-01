@@ -70,6 +70,28 @@ export async function deleteLedgerEntry(id: string): Promise<void> {
   if (error) throw new Error(error.message);
 }
 
+export async function updateLedgerEntryPaidBy(
+  id: string,
+  paidBy: LedgerPaidBy | null,
+): Promise<void> {
+  const { error } = await supabase
+    .from('fa_ledger_entries')
+    .update({ paid_by: normalizePaidBy(paidBy) })
+    .eq('id', id);
+  if (error) throw new Error(error.message);
+}
+
+export async function updateLedgerEntrySourceId(
+  id: string,
+  sourceId: string | null,
+): Promise<void> {
+  const { error } = await supabase
+    .from('fa_ledger_entries')
+    .update({ source_id: sourceId })
+    .eq('id', id);
+  if (error) throw new Error(error.message);
+}
+
 export async function getLedgerById(id: string): Promise<FaLedgerEntry | null> {
   const { data, error } = await supabase.from('fa_ledger_entries').select('*').eq('id', id).maybeSingle();
   if (error) throw new Error(error.message);

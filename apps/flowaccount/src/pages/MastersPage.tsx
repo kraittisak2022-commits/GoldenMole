@@ -1,6 +1,7 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { listEmployees, saveEmployee, setEmployeeInactive } from '../data/employees';
 import { listFleetAssets, saveFleetAsset, setFleetAssetInactive } from '../data/fleetAssets';
+import { isNightGuardOnlyEmployee } from '../lib/payrollMeta';
 import type { EmployeeType, FaEmployee, FaFleetAsset } from '../types';
 import { EMPLOYEE_TYPE_LABEL, formatMoney } from '../types';
 import Button from '../components/ui/Button';
@@ -74,7 +75,11 @@ export default function MastersPage() {
 
   const empColumns: Column<FaEmployee>[] = [
     { key: 'name', header: 'ชื่อ', render: (r) => r.name },
-    { key: 'type', header: 'ประเภท', render: (r) => EMPLOYEE_TYPE_LABEL[r.type] },
+    {
+      key: 'type',
+      header: 'ประเภท',
+      render: (r) => (isNightGuardOnlyEmployee(r) ? 'คนนอนเฝ้าท่า' : EMPLOYEE_TYPE_LABEL[r.type]),
+    },
     {
       key: 'pay',
       header: 'ค่าแรง / เงินเดือน',

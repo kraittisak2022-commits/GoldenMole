@@ -9,6 +9,14 @@ CREATE TABLE IF NOT EXISTS fa_categories (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS fa_month_hidden_categories (
+  month_key TEXT NOT NULL,
+  category_id TEXT NOT NULL REFERENCES fa_categories(id) ON DELETE CASCADE,
+  created_by TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (month_key, category_id)
+);
+
 CREATE TABLE IF NOT EXISTS fa_employees (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
@@ -140,6 +148,45 @@ CREATE TABLE IF NOT EXISTS fa_fleet_logs (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS fa_fuel_sale_overrides (
+  tx_id TEXT PRIMARY KEY,
+  price_per_liter NUMERIC CHECK (price_per_liter IS NULL OR price_per_liter >= 0),
+  amount NUMERIC CHECK (amount IS NULL OR amount >= 0),
+  updated_by TEXT,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS fa_land_deals (
+  id TEXT PRIMARY KEY,
+  deal_date TEXT NOT NULL,
+  previous_owner TEXT NOT NULL DEFAULT '',
+  location TEXT NOT NULL DEFAULT '',
+  title_deed_no TEXT NOT NULL DEFAULT '',
+  area_rai NUMERIC NOT NULL DEFAULT 0 CHECK (area_rai >= 0),
+  area_ngan NUMERIC NOT NULL DEFAULT 0 CHECK (area_ngan >= 0),
+  area_sq_wah NUMERIC NOT NULL DEFAULT 0 CHECK (area_sq_wah >= 0),
+  map_url TEXT,
+  purchase_price NUMERIC NOT NULL DEFAULT 0 CHECK (purchase_price >= 0),
+  payment_cash NUMERIC NOT NULL DEFAULT 0 CHECK (payment_cash >= 0),
+  payment_transfer NUMERIC NOT NULL DEFAULT 0 CHECK (payment_transfer >= 0),
+  deposit_cash NUMERIC NOT NULL DEFAULT 0 CHECK (deposit_cash >= 0),
+  deposit_transfer NUMERIC NOT NULL DEFAULT 0 CHECK (deposit_transfer >= 0),
+  deposit_amount NUMERIC NOT NULL DEFAULT 0 CHECK (deposit_amount >= 0),
+  payment_date TEXT,
+  transfer_fee_tax NUMERIC NOT NULL DEFAULT 0 CHECK (transfer_fee_tax >= 0),
+  total_expense NUMERIC NOT NULL DEFAULT 0 CHECK (total_expense >= 0),
+  parcels JSONB NOT NULL DEFAULT '[]'::jsonb,
+  buyer_name TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'negotiating'
+    CHECK (status IN ('negotiating', 'deposited', 'transferred', 'cancelled')),
+  transfer_date TEXT,
+  notes TEXT NOT NULL DEFAULT '',
+  created_by TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_fa_month_hidden_categories_month ON fa_month_hidden_categories(month_key);
 CREATE INDEX IF NOT EXISTS idx_fa_ledger_date ON fa_ledger_entries(date);
 CREATE INDEX IF NOT EXISTS idx_fa_ledger_category ON fa_ledger_entries(category_id);
 CREATE INDEX IF NOT EXISTS idx_fa_reimb_status ON fa_reimbursements(status);
@@ -152,8 +199,11 @@ CREATE INDEX IF NOT EXISTS idx_fa_work_period_key ON fa_work_period_summaries(pe
 CREATE INDEX IF NOT EXISTS idx_fa_salary_advances_date ON fa_salary_advances(advance_date);
 CREATE INDEX IF NOT EXISTS idx_fa_salary_advances_emp ON fa_salary_advances(employee_id);
 CREATE INDEX IF NOT EXISTS idx_fa_fleet_date ON fa_fleet_logs(work_date);
+CREATE INDEX IF NOT EXISTS idx_fa_land_deals_status ON fa_land_deals(status);
+CREATE INDEX IF NOT EXISTS idx_fa_land_deals_date ON fa_land_deals(deal_date);
 
 ALTER TABLE fa_categories ENABLE ROW LEVEL SECURITY;
+ALTER TABLE fa_month_hidden_categories ENABLE ROW LEVEL SECURITY;
 ALTER TABLE fa_employees ENABLE ROW LEVEL SECURITY;
 ALTER TABLE fa_fleet_assets ENABLE ROW LEVEL SECURITY;
 ALTER TABLE fa_ledger_entries ENABLE ROW LEVEL SECURITY;
@@ -164,8 +214,11 @@ ALTER TABLE fa_work_logs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE fa_work_period_summaries ENABLE ROW LEVEL SECURITY;
 ALTER TABLE fa_salary_advances ENABLE ROW LEVEL SECURITY;
 ALTER TABLE fa_fleet_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE fa_fuel_sale_overrides ENABLE ROW LEVEL SECURITY;
+ALTER TABLE fa_land_deals ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "Allow all on fa_categories" ON fa_categories;
+DROP POLICY IF EXISTS "Allow all on fa_month_hidden_categories" ON fa_month_hidden_categories;
 DROP POLICY IF EXISTS "Allow all on fa_employees" ON fa_employees;
 DROP POLICY IF EXISTS "Allow all on fa_fleet_assets" ON fa_fleet_assets;
 DROP POLICY IF EXISTS "Allow all on fa_ledger_entries" ON fa_ledger_entries;
@@ -176,8 +229,11 @@ DROP POLICY IF EXISTS "Allow all on fa_work_logs" ON fa_work_logs;
 DROP POLICY IF EXISTS "Allow all on fa_work_period_summaries" ON fa_work_period_summaries;
 DROP POLICY IF EXISTS "Allow all on fa_salary_advances" ON fa_salary_advances;
 DROP POLICY IF EXISTS "Allow all on fa_fleet_logs" ON fa_fleet_logs;
+DROP POLICY IF EXISTS "Allow all on fa_fuel_sale_overrides" ON fa_fuel_sale_overrides;
+DROP POLICY IF EXISTS "Allow all on fa_land_deals" ON fa_land_deals;
 
 CREATE POLICY "Allow all on fa_categories" ON fa_categories FOR ALL USING (true) WITH CHECK (true);
+CREATE POLICY "Allow all on fa_month_hidden_categories" ON fa_month_hidden_categories FOR ALL USING (true) WITH CHECK (true);
 CREATE POLICY "Allow all on fa_employees" ON fa_employees FOR ALL USING (true) WITH CHECK (true);
 CREATE POLICY "Allow all on fa_fleet_assets" ON fa_fleet_assets FOR ALL USING (true) WITH CHECK (true);
 CREATE POLICY "Allow all on fa_ledger_entries" ON fa_ledger_entries FOR ALL USING (true) WITH CHECK (true);
@@ -188,6 +244,8 @@ CREATE POLICY "Allow all on fa_work_logs" ON fa_work_logs FOR ALL USING (true) W
 CREATE POLICY "Allow all on fa_work_period_summaries" ON fa_work_period_summaries FOR ALL USING (true) WITH CHECK (true);
 CREATE POLICY "Allow all on fa_salary_advances" ON fa_salary_advances FOR ALL USING (true) WITH CHECK (true);
 CREATE POLICY "Allow all on fa_fleet_logs" ON fa_fleet_logs FOR ALL USING (true) WITH CHECK (true);
+CREATE POLICY "Allow all on fa_fuel_sale_overrides" ON fa_fuel_sale_overrides FOR ALL USING (true) WITH CHECK (true);
+CREATE POLICY "Allow all on fa_land_deals" ON fa_land_deals FOR ALL USING (true) WITH CHECK (true);
 
 -- Seed mock data (idempotent upserts)
 INSERT INTO fa_categories (id, name, kind, archived, sort_order) VALUES
@@ -195,6 +253,7 @@ INSERT INTO fa_categories (id, name, kind, archived, sort_order) VALUES
   ('cat-repair', 'ซ่อมบำรุงเครื่องจักร', 'expense', false, 20),
   ('cat-supplies', 'ของใช้ทั่วไป', 'expense', false, 30),
   ('cat-salary', 'เงินเดือน', 'expense', false, 40),
+  ('cat-excavator-cost', 'ต้นทุนรถขุด', 'expense', false, 45),
   ('cat-reimburse', 'สำรองจ่าย', 'expense', false, 50),
   ('cat-income-job', 'รายรับจากบัญชีบริษัท', 'income', false, 5),
   ('cat-income-other', 'รายรับจากการขาย', 'income', false, 6)

@@ -7,9 +7,10 @@ import {
   daysForHalf,
   daysInMonth,
   periodKey,
+  sortEmployeesDriversLast,
   sumDayAmounts,
 } from './workSchedule';
-import type { FaWorkLog } from '../types';
+import type { FaEmployee, FaWorkLog } from '../types';
 
 const log = (
   partial: Partial<FaWorkLog> & Pick<FaWorkLog, 'id' | 'employeeId' | 'workDate'>,
@@ -45,5 +46,24 @@ describe('workSchedule', () => {
 
     const indexed = buildAmountByEmployeeDate(logs);
     expect(indexed.get('e1')?.get('2026-08-01')?.amount).toBe(500);
+  });
+
+  it('sorts daily_driver employees to the very bottom while keeping Thai alphabetical order within each group', () => {
+    const mixed: FaEmployee[] = [
+      { id: 'd2', name: 'โอเว่น', type: 'daily_driver', basePay: 800, inactive: false },
+      { id: 'w2', name: 'อาหลง', type: 'daily', basePay: 400, inactive: false },
+      { id: 'd1', name: 'นุ', type: 'daily_driver', basePay: 600, inactive: false },
+      { id: 'w1', name: 'ตาเปลี่ยน', type: 'daily', basePay: 200, inactive: false },
+      { id: 'm1', name: 'ก๊อปปี้', type: 'monthly', basePay: 30000, inactive: false },
+    ];
+
+    const sorted = sortEmployeesDriversLast(mixed);
+    expect(sorted.map((e) => e.name)).toEqual([
+      'ก๊อปปี้',
+      'ตาเปลี่ยน',
+      'อาหลง',
+      'นุ',
+      'โอเว่น',
+    ]);
   });
 });

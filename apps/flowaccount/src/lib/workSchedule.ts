@@ -1,7 +1,28 @@
 import { isMonthKey } from './ledgerMonth';
-import type { FaWorkLog, FaWorkPeriodSummary } from '../types';
+import type { EmployeeType, FaEmployee, FaWorkLog, FaWorkPeriodSummary } from '../types';
 
 export type PayHalf = '1-15' | '16-end';
+
+const EMPLOYEE_TYPE_SORT_ORDER: Record<EmployeeType, number> = {
+  monthly: 0,
+  daily: 1,
+  daily_driver: 2,
+};
+
+/**
+ * Sorts employees so regular workers come first and `daily_driver` (คนขับรถรายวัน)
+ * always appear at the very bottom, ordered Thai ก–ฮ within each group.
+ */
+export function sortEmployeesDriversLast<T extends Pick<FaEmployee, 'type' | 'name'>>(
+  employees: readonly T[],
+): T[] {
+  return [...employees].sort((a, b) => {
+    const rankDiff =
+      (EMPLOYEE_TYPE_SORT_ORDER[a.type] ?? 1) - (EMPLOYEE_TYPE_SORT_ORDER[b.type] ?? 1);
+    if (rankDiff !== 0) return rankDiff;
+    return a.name.localeCompare(b.name, 'th');
+  });
+}
 
 export function daysInMonth(monthKey: string): number {
   if (!isMonthKey(monthKey)) return 0;

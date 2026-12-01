@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import { sortEmployeesDriversLast } from '../lib/workSchedule';
 import type { FaEmployee, EmployeeType } from '../types';
 import { newId } from '../types';
 
@@ -15,7 +16,7 @@ export async function listEmployees(opts?: { includeInactive?: boolean }): Promi
   if (!opts?.includeInactive) q = q.eq('inactive', false);
   const { data, error } = await q;
   if (error) throw new Error(error.message);
-  return (data || []).map(map);
+  return sortEmployeesDriversLast((data || []).map(map));
 }
 
 export async function saveEmployee(input: {

@@ -1,12 +1,17 @@
 import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { calcPayrollTotal } from '../calc/payroll';
 import { listCategories } from '../data/categories';
 import { listEmployees } from '../data/employees';
 import { createPayrollSlip, listPayrollSlips } from '../data/payroll';
+import { isMonthKey } from '../lib/ledgerMonth';
+import { sortEmployeesDriversLast, type PayHalf } from '../lib/workSchedule';
 import type { FaCategory, FaEmployee, FaPayrollSlip } from '../types';
 import { EMPLOYEE_TYPE_LABEL, formatMoney } from '../types';
 import { useAuth } from '../auth/AuthProvider';
+import LivePayslipPanel, { type SlipMode } from '../components/LivePayslipPanel';
+import SalaryAdvancesPanel from '../components/SalaryAdvancesPanel';
+import WorkSchedulePanel from '../components/WorkSchedulePanel';
 import Button from '../components/ui/Button';
 import DataTable, { Column } from '../components/ui/DataTable';
 import Field from '../components/ui/Field';
@@ -14,8 +19,6 @@ import Input from '../components/ui/Input';
 import Modal from '../components/ui/Modal';
 import MoneyInput from '../components/ui/MoneyInput';
 import Select from '../components/ui/Select';
-import WorkSchedulePanel from '../components/WorkSchedulePanel';
-import SalaryAdvancesPanel from '../components/SalaryAdvancesPanel';
 
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -23,8 +26,19 @@ type MainTab = 'schedule' | 'advances' | 'slips';
 
 export default function PayrollPage() {
   const { user } = useAuth();
+  const [searchParams] = useSearchParams();
+  const urlMonth = searchParams.get('month') || '';
+  const initialMonthKey = isMonthKey(urlMonth) ? urlMonth : undefined;
+
   const [mainTab, setMainTab] = useState<MainTab>('schedule');
   const [empReloadToken, setEmpReloadToken] = useState(0);
+  const [slipTarget, setSlipTarget] = useState<{
+    mode: SlipMode;
+    monthKey?: string;
+    half: PayHalf;
+    employeeId: string;
+  }>({ mode: 'daily', monthKey: initialMonthKey, half: '1-15', employeeId: '' });
+
   const [slips, setSlips] = useState<FaPayrollSlip[]>([]);
   const [employees, setEmployees] = useState<FaEmployee[]>([]);
   const [categories, setCategories] = useState<FaCategory[]>([]);
@@ -59,13 +73,14 @@ export default function PayrollPage() {
     setError('');
     try {
       const [s, e, c] = await Promise.all([listPayrollSlips(), listEmployees(), listCategories()]);
+      const sortedEmps = sortEmployeesDriversLast(e);
       setSlips(s);
-      setEmployees(e);
+      setEmployees(sortedEmps);
       const expenseCats = c.filter((x) => x.kind === 'expense' || x.kind === 'both');
       setCategories(expenseCats);
       const salary = expenseCats.find((x) => x.id === 'cat-salary') || expenseCats[0];
       if (salary) setSalaryCategoryId(salary.id);
-      if (!employeeId && e[0]) setEmployeeId(e[0].id);
+      if (!employeeId && sortedEmps[0]) setEmployeeId(sortedEmps[0].id);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'โหลดไม่สำเร็จ');
     }
@@ -129,18 +144,22 @@ export default function PayrollPage() {
   ];
 
   return (
-    <div className="mx-auto max-w-[1400px] space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-3">
+    <div className="mx-auto max-w-[1440px] space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-3 print:hidden">
         <div>
-          <h2 className="text-2xl font-semibold tracking-tight">เงินเดือนพนักงาน</h2>
+          <h2 className="text-2xl font-semibold tracking-tight">เงินเดือนและค่าแรงพนักงาน</h2>
           <p className="mt-1 text-sm text-muted">
-            ตารางการทำงาน · เพิ่ม/ลบรายชื่อ · รายการเบิกเงิน · และออกสลิปได้
+            ตารางคนงานรายวัน (งวด 1–15 / 16–สิ้นเดือน) · พนักงานประจำรายเดือน · รายการเบิกล่วงหน้า · และสลิปพร้อมพิมพ์
           </p>
         </div>
-        {mainTab === 'slips' ? <Button onClick={() => setOpen(true)}>สร้างสลิป</Button> : null}
+        {mainTab === 'slips' ? (
+          <Button variant="secondary" onClick={() => setOpen(true)}>
+            สร้างสลิปบันทึกแยก
+          </Button>
+        ) : null}
       </div>
 
-      <div className="flex flex-wrap gap-2 border-b border-border pb-2" role="tablist" aria-label="เงินเดือน">
+      <div className="flex flex-wrap gap-2 border-b border-border pb-2 print:hidden" role="tablist" aria-label="เงินเดือน">
         <Button
           type="button"
           role="tab"
@@ -148,7 +167,7 @@ export default function PayrollPage() {
           variant={mainTab === 'schedule' ? 'primary' : 'ghost'}
           onClick={() => setMainTab('schedule')}
         >
-          ตารางการทำงาน
+          ตารางการทำงาน & รายเดือน
         </Button>
         <Button
           type="button"
@@ -157,7 +176,7 @@ export default function PayrollPage() {
           variant={mainTab === 'advances' ? 'primary' : 'ghost'}
           onClick={() => setMainTab('advances')}
         >
-          รายการเบิกเงิน
+          รายการเบิกล่วงหน้า
         </Button>
         <Button
           type="button"
@@ -170,15 +189,20 @@ export default function PayrollPage() {
         </Button>
       </div>
 
-      {error ? <p className="text-sm text-destructive">{error}</p> : null}
+      {error ? <p className="text-sm text-destructive print:hidden">{error}</p> : null}
 
       {mainTab === 'schedule' ? (
         <WorkSchedulePanel
+          initialMonthKey={initialMonthKey}
           onError={setError}
           reloadToken={empReloadToken}
           onEmployeesChanged={() => {
             setEmpReloadToken((n) => n + 1);
             void reload();
+          }}
+          onOpenSlip={(opts) => {
+            setSlipTarget(opts);
+            setMainTab('slips');
           }}
         />
       ) : mainTab === 'advances' ? (
@@ -188,12 +212,26 @@ export default function PayrollPage() {
           onChanged={() => setEmpReloadToken((n) => n + 1)}
         />
       ) : (
-        <DataTable columns={columns} rows={slips} rowKey={(r) => r.id} />
+        <div className="space-y-8">
+          <LivePayslipPanel
+            initialMonthKey={slipTarget.monthKey}
+            initialMode={slipTarget.mode}
+            initialHalf={slipTarget.half}
+            initialEmployeeId={slipTarget.employeeId}
+            onError={setError}
+          />
+          {slips.length > 0 ? (
+            <div className="space-y-2 print:hidden">
+              <h3 className="text-sm font-semibold text-ink">ประวัติสลิปที่บันทึกแยกไว้</h3>
+              <DataTable columns={columns} rows={slips} rowKey={(r) => r.id} />
+            </div>
+          ) : null}
+        </div>
       )}
 
       <Modal
         open={open}
-        title="สร้างใบจ่ายเงินเดือน"
+        title="สร้างใบจ่ายเงินเดือน (บันทึกแยก)"
         onClose={() => setOpen(false)}
         footer={
           <>

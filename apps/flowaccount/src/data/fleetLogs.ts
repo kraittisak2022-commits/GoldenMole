@@ -84,3 +84,39 @@ export async function createFleetLog(input: {
   if (error) throw new Error(error.message);
   return map(data);
 }
+
+export async function upsertFleetLog(input: {
+  id?: string;
+  workDate: string;
+  assetId: string;
+  driverName: string;
+  workDays: number;
+  otAmount?: number;
+  incomeAmount?: number;
+  totalCost: number;
+  dailyRateSnapshot: number;
+  assetNameSnapshot: string;
+}): Promise<FaFleetLog> {
+  const id = input.id || newId('flog');
+  const row = {
+    id,
+    work_date: input.workDate,
+    asset_id: input.assetId,
+    driver_name: input.driverName,
+    work_days: Number(input.workDays) || 0,
+    ot_amount: Number(input.otAmount) || 0,
+    income_amount: Number(input.incomeAmount) || 0,
+    total_cost: Number(input.totalCost) || 0,
+    daily_rate_snapshot: Number(input.dailyRateSnapshot) || 0,
+    asset_name_snapshot: input.assetNameSnapshot.trim(),
+    ledger_entry_id: null,
+  };
+  const { data, error } = await supabase.from('fa_fleet_logs').upsert(row).select('*').single();
+  if (error) throw new Error(error.message);
+  return map(data);
+}
+
+export async function deleteFleetLog(id: string): Promise<void> {
+  const { error } = await supabase.from('fa_fleet_logs').delete().eq('id', id);
+  if (error) throw new Error(error.message);
+}

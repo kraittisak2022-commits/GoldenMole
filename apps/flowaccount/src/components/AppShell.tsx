@@ -1,13 +1,16 @@
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import {
   BookOpen,
+  ClipboardList,
+  FileText,
+  Fuel,
+  Landmark,
   LayoutDashboard,
   LogOut,
   Tags,
   Truck,
   Users,
   Wallet,
-  ClipboardList,
 } from 'lucide-react';
 import { useAuth } from '../auth/AuthProvider';
 import Button from './ui/Button';
@@ -15,10 +18,13 @@ import Button from './ui/Button';
 const navItems = [
   { to: '/', label: 'แดชบอร์ด', icon: LayoutDashboard, end: true },
   { to: '/ledger', label: 'รายรับ-รายจ่าย', icon: BookOpen },
-  { to: '/categories', label: 'สรุปรายรับ-จ่าย', icon: Tags },
-  { to: '/reimbursements', label: 'เบิกสำรองจ่าย', icon: ClipboardList },
   { to: '/payroll', label: 'เงินเดือน', icon: Wallet },
   { to: '/fleet', label: 'ต้นทุนรถ', icon: Truck },
+  { to: '/fuel', label: 'ซื้อน้ำมัน', icon: Fuel },
+  { to: '/reimbursements', label: 'เบิกสำรองจ่าย', icon: ClipboardList },
+  { to: '/land', label: 'ซื้อขายที่ดิน', icon: Landmark },
+  { to: '/categories', label: 'สรุปรายรับ-จ่าย', icon: Tags },
+  { to: '/reports', label: 'รายงาน', icon: FileText },
   { to: '/masters', label: 'ข้อมูลหลัก', icon: Users },
 ];
 

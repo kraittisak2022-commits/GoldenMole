@@ -7,12 +7,15 @@ import ClaimPage from './pages/ClaimPage';
 import DashboardPage from './pages/DashboardPage';
 import FleetPage from './pages/FleetPage';
 import FleetStatementPage from './pages/FleetStatementPage';
+import FuelPage from './pages/FuelPage';
+import LandDealsPage from './pages/LandDealsPage';
 import LedgerPage from './pages/LedgerPage';
 import LoginPage from './pages/LoginPage';
 import MastersPage from './pages/MastersPage';
 import PayrollPage from './pages/PayrollPage';
 import PayslipPage from './pages/PayslipPage';
 import ReimbursementsPage from './pages/ReimbursementsPage';
+import ReportsPage from './pages/ReportsPage';
 
 export default function App() {
   return (
@@ -31,12 +34,15 @@ export default function App() {
           >
             <Route index element={<DashboardPage />} />
             <Route path="ledger" element={<LedgerPage />} />
+            <Route path="fuel" element={<FuelPage />} />
             <Route path="categories" element={<CategoriesPage />} />
+            <Route path="reports" element={<ReportsPage />} />
             <Route path="reimbursements" element={<ReimbursementsPage />} />
             <Route path="payroll" element={<PayrollPage />} />
             <Route path="payroll/:id/payslip" element={<PayslipPage />} />
             <Route path="fleet" element={<FleetPage />} />
             <Route path="fleet/:id/statement" element={<FleetStatementPage />} />
+            <Route path="land" element={<LandDealsPage />} />
             <Route path="masters" element={<MastersPage />} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />

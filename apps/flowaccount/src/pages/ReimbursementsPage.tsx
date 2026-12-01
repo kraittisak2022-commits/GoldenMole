@@ -10,9 +10,11 @@ import {
   isReimbursementMovedToLedger,
   listReimbursements,
   markReimbursementRepaid,
+  markReimbursementsRepaidBatch,
   rejectReimbursement,
   saveReimbursementBatch,
 } from '../data/reimbursements';
+import { formatThaiShortDate } from '../lib/ledgerMonth';
 import type { FaCategory, FaReimbPayer, FaReimbursement } from '../types';
 import { formatMoney } from '../types';
 import { useAuth } from '../auth/AuthProvider';
@@ -30,11 +32,61 @@ const today = () => new Date().toISOString().slice(0, 10);
 
 type LineItem = { description: string; quantity: number | ''; amount: number | '' };
 
+type RepayTarget =
+  | { mode: 'single'; row: FaReimbursement }
+  | { mode: 'batch'; payerName: string; rows: FaReimbursement[]; total: number };
+
+type GroupedClaims = {
+  key: string;
+  name: string;
+  rows: FaReimbursement[];
+  total: number;
+  unpaidApprovedRows: FaReimbursement[];
+  unpaidApprovedTotal: number;
+};
+
+function groupClaimsByPayer(items: FaReimbursement[]): GroupedClaims[] {
+  const map = new Map<string, GroupedClaims>();
+  for (const row of items) {
+    const key = row.payerId || `name:${row.payerName}`;
+    const group = map.get(key) || {
+      key,
+      name: row.payerName,
+      rows: [],
+      total: 0,
+      unpaidApprovedRows: [],
+      unpaidApprovedTotal: 0,
+    };
+    group.rows.push(row);
+    group.total += row.amount;
+    if (row.status === 'approved' && !isReimbursementMovedToLedger(row)) {
+      group.unpaidApprovedRows.push(row);
+      group.unpaidApprovedTotal += row.amount;
+    }
+    map.set(key, group);
+  }
+  return [...map.values()]
+    .map((g) => {
+      const sortedRows = g.rows
+        .slice()
+        .sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
+      return {
+        ...g,
+        rows: sortedRows,
+        unpaidApprovedRows: sortedRows.filter(
+          (row) => row.status === 'approved' && !isReimbursementMovedToLedger(row),
+        ),
+      };
+    })
+    .sort((a, b) => a.name.localeCompare(b.name, 'th'));
+}
+
 export default function ReimbursementsPage() {
   const { user } = useAuth();
   const [rows, setRows] = useState<FaReimbursement[]>([]);
   const [payers, setPayers] = useState<FaReimbPayer[]>([]);
-  const [categories, setCategories] = useState<FaCategory[]>([]);
+  const [allCategories, setAllCategories] = useState<FaCategory[]>([]);
+  const [listTab, setListTab] = useState<'unpaid' | 'repaid'>('unpaid');
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [loading, setLoading] = useState(true);
@@ -42,7 +94,7 @@ export default function ReimbursementsPage() {
   const [createOpen, setCreateOpen] = useState(false);
   const [payerOpen, setPayerOpen] = useState(false);
   const [approveOpen, setApproveOpen] = useState(false);
-  const [proofOpen, setProofOpen] = useState(false);
+  const [repayTarget, setRepayTarget] = useState<RepayTarget | null>(null);
   const [selected, setSelected] = useState<FaReimbursement | null>(null);
   const [categoryId, setCategoryId] = useState('');
   const [proofBusy, setProofBusy] = useState(false);
@@ -58,11 +110,11 @@ export default function ReimbursementsPage() {
     try {
       const [r, c, p] = await Promise.all([
         listReimbursements(),
-        listCategories(),
+        listCategories({ includeArchived: true }),
         listPayers({ includeInactive: true }),
       ]);
       setRows(r);
-      setCategories(c.filter((x) => x.kind === 'expense' || x.kind === 'both'));
+      setAllCategories(c);
       setPayers(p);
       setPayerId((prev) => prev || p.find((x) => !x.inactive)?.id || '');
     } catch (err) {
@@ -76,25 +128,24 @@ export default function ReimbursementsPage() {
     void reload();
   }, [reload]);
 
+  const categories = useMemo(
+    () => allCategories.filter((x) => !x.archived && (x.kind === 'expense' || x.kind === 'both')),
+    [allCategories],
+  );
+  const categoryMap = useMemo(() => new Map(allCategories.map((c) => [c.id, c])), [allCategories]);
   const activePayers = useMemo(() => payers.filter((p) => !p.inactive), [payers]);
   const summaries = useMemo(() => buildPayerSummaries(rows), [rows]);
-  const groupedClaims = useMemo(() => {
-    const map = new Map<string, { key: string; name: string; rows: FaReimbursement[]; total: number }>();
-    for (const row of rows) {
-      if (row.status === 'rejected' || isReimbursementMovedToLedger(row)) continue;
-      const key = row.payerId || `name:${row.payerName}`;
-      const group = map.get(key) || { key, name: row.payerName, rows: [], total: 0 };
-      group.rows.push(row);
-      group.total += row.amount;
-      map.set(key, group);
-    }
-    return [...map.values()]
-      .map((g) => ({
-        ...g,
-        rows: g.rows.slice().sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id)),
-      }))
-      .sort((a, b) => a.name.localeCompare(b.name, 'th'));
-  }, [rows]);
+  const unpaidRows = useMemo(
+    () => rows.filter((row) => row.status !== 'rejected' && !isReimbursementMovedToLedger(row)),
+    [rows],
+  );
+  const repaidRows = useMemo(
+    () => rows.filter((row) => row.status !== 'rejected' && isReimbursementMovedToLedger(row)),
+    [rows],
+  );
+  const unpaidGroups = useMemo(() => groupClaimsByPayer(unpaidRows), [unpaidRows]);
+  const repaidGroups = useMemo(() => groupClaimsByPayer(repaidRows), [repaidRows]);
+  const visibleGroups = listTab === 'unpaid' ? unpaidGroups : repaidGroups;
   const itemsTotal = useMemo(
     () => items.reduce((s, item) => s + (typeof item.amount === 'number' ? item.amount : 0), 0),
     [items],
@@ -183,20 +234,39 @@ export default function ReimbursementsPage() {
   };
 
   const openProof = (row: FaReimbursement) => {
-    setSelected(row);
-    setProofOpen(true);
+    setRepayTarget({ mode: 'single', row });
+  };
+
+  const openBatchRepay = (payerName: string, batchRows: FaReimbursement[], total: number) => {
+    if (batchRows.length === 0) return;
+    setRepayTarget({ mode: 'batch', payerName, rows: batchRows, total });
   };
 
   const onProofFile = async (file: File | null) => {
-    if (!selected || !file) return;
+    if (!repayTarget || !file) return;
     setProofBusy(true);
     setError('');
     try {
-      const url = await uploadReimbProof(file, `repay/${selected.id}`);
-      await attachRepaymentProof({ id: selected.id, proofUrl: url });
-      setProofOpen(false);
-      setSelected(null);
-      setMessage('จ่ายคืนแล้ว (สลิป) — ย้ายไปรายรับ-รายจ่ายตามวันที่บันทึก');
+      if (repayTarget.mode === 'batch') {
+        const url = await uploadReimbProof(file, `repay/batch-${Date.now()}`);
+        await markReimbursementsRepaidBatch({
+          ids: repayTarget.rows.map((r) => r.id),
+          method: 'slip',
+          proofUrl: url,
+        });
+        setMessage(
+          `จ่ายคืนครบ ${repayTarget.rows.length} รายการของ ${repayTarget.payerName} แล้ว (สลิป · รวม ${formatMoney(repayTarget.total)} บาท)`,
+        );
+      } else {
+        const url = await uploadReimbProof(file, `repay/${repayTarget.row.id}`);
+        await attachRepaymentProof({ id: repayTarget.row.id, proofUrl: url });
+        setMessage(
+          repayTarget.row.ledgerEntryId
+            ? 'จ่ายคืนแล้ว (สลิป) — อัปเดตสถานะแล้วโดยไม่สร้างรายการซ้ำในรายรับ-รายจ่าย'
+            : 'จ่ายคืนแล้ว (สลิป) — ย้ายไปรายรับ-รายจ่ายตามวันที่บันทึก',
+        );
+      }
+      setRepayTarget(null);
       await reload();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'อัปโหลดไม่สำเร็จ');
@@ -206,14 +276,27 @@ export default function ReimbursementsPage() {
   };
 
   const onCashRepay = async () => {
-    if (!selected) return;
+    if (!repayTarget) return;
     setProofBusy(true);
     setError('');
     try {
-      await markReimbursementRepaid({ id: selected.id, method: 'cash' });
-      setProofOpen(false);
-      setSelected(null);
-      setMessage('จ่ายคืนแล้ว (เงินสด) — ย้ายไปรายรับ-รายจ่ายตามวันที่บันทึก');
+      if (repayTarget.mode === 'batch') {
+        await markReimbursementsRepaidBatch({
+          ids: repayTarget.rows.map((r) => r.id),
+          method: 'cash',
+        });
+        setMessage(
+          `จ่ายคืนครบ ${repayTarget.rows.length} รายการของ ${repayTarget.payerName} แล้ว (เงินสด · รวม ${formatMoney(repayTarget.total)} บาท)`,
+        );
+      } else {
+        await markReimbursementRepaid({ id: repayTarget.row.id, method: 'cash' });
+        setMessage(
+          repayTarget.row.ledgerEntryId
+            ? 'จ่ายคืนแล้ว (เงินสด) — อัปเดตสถานะแล้วโดยไม่สร้างรายการซ้ำในรายรับ-รายจ่าย'
+            : 'จ่ายคืนแล้ว (เงินสด) — ย้ายไปรายรับ-รายจ่ายตามวันที่บันทึก',
+        );
+      }
+      setRepayTarget(null);
       await reload();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'บันทึกไม่สำเร็จ');
@@ -257,8 +340,26 @@ export default function ReimbursementsPage() {
   ];
 
   const columns: Column<FaReimbursement>[] = [
-    { key: 'date', header: 'วันที่', render: (r) => r.date },
+    {
+      key: 'date',
+      header: 'วันที่',
+      className: 'whitespace-nowrap tabular-nums',
+      render: (r) => formatThaiShortDate(r.date),
+    },
     { key: 'desc', header: 'รายการ', render: (r) => r.description },
+    {
+      key: 'cat',
+      header: 'หมวดหมู่',
+      className: 'whitespace-nowrap',
+      render: (r) =>
+        r.approvedCategoryId ? (
+          <span className="text-xs text-muted">
+            {categoryMap.get(r.approvedCategoryId)?.name || r.approvedCategoryId}
+          </span>
+        ) : (
+          <span className="text-xs text-muted">—</span>
+        ),
+    },
     {
       key: 'qty',
       header: 'จำนวน',
@@ -299,33 +400,37 @@ export default function ReimbursementsPage() {
           <span className="text-sm text-destructive">ยังไม่จ่ายคืน</span>
         ),
     },
-    {
-      key: 'actions',
-      header: '',
-      render: (r) => (
-        <div className="flex flex-wrap justify-end gap-2">
-          {r.status === 'pending' ? (
-            <>
-              <Button className="min-h-9" onClick={() => openApprove(r)}>
-                อนุมัติ
-              </Button>
-              <Button
-                variant="ghost"
-                className="min-h-9"
-                onClick={() => void rejectReimbursement(r.id).then(reload)}
-              >
-                ปฏิเสธ
-              </Button>
-            </>
-          ) : null}
-          {r.status === 'approved' && !isReimbursementMovedToLedger(r) ? (
-            <Button variant="secondary" className="min-h-9" onClick={() => openProof(r)}>
-              บันทึกจ่ายคืน
-            </Button>
-          ) : null}
-        </div>
-      ),
-    },
+    ...(listTab === 'unpaid'
+      ? [
+          {
+            key: 'actions',
+            header: '',
+            render: (r: FaReimbursement) => (
+              <div className="flex flex-wrap justify-end gap-2">
+                {r.status === 'pending' ? (
+                  <>
+                    <Button className="min-h-9" onClick={() => openApprove(r)}>
+                      อนุมัติ
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      className="min-h-9"
+                      onClick={() => void rejectReimbursement(r.id).then(reload)}
+                    >
+                      ปฏิเสธ
+                    </Button>
+                  </>
+                ) : null}
+                {r.status === 'approved' && !isReimbursementMovedToLedger(r) ? (
+                  <Button variant="secondary" className="min-h-9" onClick={() => openProof(r)}>
+                    บันทึกจ่ายคืน
+                  </Button>
+                ) : null}
+              </div>
+            ),
+          } satisfies Column<FaReimbursement>,
+        ]
+      : []),
   ];
 
   return (
@@ -334,7 +439,7 @@ export default function ReimbursementsPage() {
         <div>
           <h2 className="text-2xl font-semibold tracking-tight">เบิกสำรองจ่าย</h2>
           <p className="mt-1 text-sm text-muted">
-            รายการแยกตามชื่อ · อนุมัติแล้วแนบสลิปจ่ายคืน → ย้ายไปรายรับ-รายจ่ายตามวันที่บันทึก
+            รวมรายการสำรองจ่ายแยกตามชื่อ (ทั้งที่กรอกในหน้านี้และที่ระบุผู้จ่ายจากหน้ารายรับ-รายจ่าย) · จ่ายคืนแล้วไม่สร้างรายการซ้ำ
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -399,28 +504,83 @@ export default function ReimbursementsPage() {
           </Card>
 
           <div className="space-y-4">
-            <div>
-              <h3 className="text-sm font-medium text-ink">รายการเบิกแยกตามชื่อ</h3>
-              <p className="mt-1 text-xs text-muted">
-                แสดงรายการที่ยังไม่จ่ายคืน — เมื่อจ่ายคืนแล้วจะย้ายไปหน้ารายรับ-รายจ่ายอัตโนมัติ
-              </p>
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-medium text-ink">รายการเบิกแยกตามชื่อ</h3>
+                <p className="mt-1 text-xs text-muted">
+                  {listTab === 'unpaid'
+                    ? 'แสดงรายการที่ยังไม่จ่ายคืน (รวมรายการที่ระบุผู้จ่ายจากหน้ารายรับ-รายจ่าย) · จ่ายคืนรายรายการหรือจ่ายคืนทั้งหมดได้'
+                    : 'ประวัติรายการที่จ่ายคืนเรียบร้อยแล้ว แยกตามผู้สำรองจ่าย'}
+                </p>
+              </div>
+              <div
+                className="inline-flex rounded-DEFAULT border border-border bg-white p-1"
+                role="tablist"
+                aria-label="สถานะการจ่ายคืน"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={listTab === 'unpaid'}
+                  className={`rounded-sm px-3 py-1.5 text-xs font-medium transition-colors ${
+                    listTab === 'unpaid'
+                      ? 'bg-ink text-white'
+                      : 'text-muted hover:text-ink'
+                  }`}
+                  onClick={() => setListTab('unpaid')}
+                >
+                  ยังไม่จ่ายคืน ({unpaidRows.length})
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={listTab === 'repaid'}
+                  className={`rounded-sm px-3 py-1.5 text-xs font-medium transition-colors ${
+                    listTab === 'repaid'
+                      ? 'bg-ink text-white'
+                      : 'text-muted hover:text-ink'
+                  }`}
+                  onClick={() => setListTab('repaid')}
+                >
+                  จ่ายคืนแล้ว ({repaidRows.length})
+                </button>
+              </div>
             </div>
-            {groupedClaims.length === 0 ? (
+            {visibleGroups.length === 0 ? (
               <Card className="p-4">
-                <p className="text-sm text-muted">ยังไม่มีรายการ</p>
+                <p className="text-sm text-muted">
+                  {listTab === 'unpaid' ? 'ยังไม่มีรายการค้างจ่ายคืน' : 'ยังไม่มีรายการที่จ่ายคืนแล้ว'}
+                </p>
               </Card>
             ) : (
-              groupedClaims.map((group) => (
+              visibleGroups.map((group) => (
                 <Card key={group.key} className="overflow-hidden p-0">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-slate-50 px-4 py-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-slate-50 px-4 py-3">
                     <div>
                       <h4 className="text-base font-semibold text-ink">{group.name}</h4>
                       <p className="text-xs text-muted">{group.rows.length} รายการ</p>
                     </div>
-                    <p className="text-sm tabular-nums text-muted">
-                      รวม{' '}
-                      <span className="font-semibold text-ink">{formatMoney(group.total)}</span> บาท
-                    </p>
+                    <div className="flex flex-wrap items-center gap-3">
+                      <p className="text-sm tabular-nums text-muted">
+                        รวม{' '}
+                        <span className="font-semibold text-ink">{formatMoney(group.total)}</span> บาท
+                      </p>
+                      {listTab === 'unpaid' && group.unpaidApprovedRows.length > 0 ? (
+                        <Button
+                          className="min-h-9"
+                          onClick={() =>
+                            openBatchRepay(
+                              group.name,
+                              group.unpaidApprovedRows,
+                              group.unpaidApprovedTotal,
+                            )
+                          }
+                        >
+                          บันทึกจ่ายคืนทั้งหมด ({group.unpaidApprovedRows.length} รายการ ·{' '}
+                          {formatMoney(group.unpaidApprovedTotal)} บาท)
+                        </Button>
+                      ) : null}
+                    </div>
                   </div>
                   <DataTable columns={columns} rows={group.rows} rowKey={(r) => r.id} />
                 </Card>
@@ -592,19 +752,39 @@ export default function ReimbursementsPage() {
       </Modal>
 
       <Modal
-        open={proofOpen}
-        title="บันทึกการจ่ายคืน"
-        onClose={() => !proofBusy && setProofOpen(false)}
+        open={repayTarget !== null}
+        title={repayTarget?.mode === 'batch' ? 'บันทึกการจ่ายคืนทั้งหมด' : 'บันทึกการจ่ายคืน'}
+        onClose={() => !proofBusy && setRepayTarget(null)}
         footer={
-          <Button variant="secondary" disabled={proofBusy} onClick={() => setProofOpen(false)}>
+          <Button variant="secondary" disabled={proofBusy} onClick={() => setRepayTarget(null)}>
             ปิด
           </Button>
         }
       >
         <div className="space-y-4">
-          <p className="text-sm text-muted">
-            {selected?.payerName} — {selected?.description} ({formatMoney(selected?.amount || 0)} บาท)
-          </p>
+          {repayTarget?.mode === 'batch' ? (
+            <div className="space-y-1">
+              <p className="text-sm font-medium text-ink">
+                {repayTarget.payerName} — {repayTarget.rows.length} รายการที่อนุมัติแล้ว (รวม{' '}
+                {formatMoney(repayTarget.total)} บาท)
+              </p>
+              <p className="text-xs text-muted">
+                แนบสลิปรวมใบเดียวหรือยืนยันจ่ายเงินสดเพื่อปิดยอดค้างจ่ายคืนทั้งหมดของคนนี้ (รายการที่อยู่ในรายรับ-รายจ่ายแล้วจะไม่ถูกสร้างซ้ำ)
+              </p>
+            </div>
+          ) : repayTarget?.mode === 'single' ? (
+            <div className="space-y-1">
+              <p className="text-sm text-muted">
+                {repayTarget.row.payerName} — {repayTarget.row.description} (
+                {formatMoney(repayTarget.row.amount)} บาท)
+              </p>
+              {repayTarget.row.ledgerEntryId ? (
+                <p className="text-xs text-muted">
+                  รายการนี้เชื่อมกับสมุดรายรับ-รายจ่ายแล้ว การบันทึกจ่ายคืนจะอัปเดตเฉพาะสถานะโดยไม่สร้างรายการซ้ำ
+                </p>
+              ) : null}
+            </div>
+          ) : null}
           <div className="rounded-lg border border-border px-3 py-3 space-y-3">
             <p className="text-sm font-medium text-ink">โอน / แนบสลิป</p>
             <Field id="proof-file" label="ไฟล์สลิปหรือหลักฐาน">
@@ -621,7 +801,7 @@ export default function ReimbursementsPage() {
             <p className="text-sm font-medium text-ink">จ่ายเงินสด</p>
             <p className="text-xs text-muted">ไม่ต้องแนบสลิป — กดยืนยันเมื่อจ่ายเป็นเงินสดแล้ว</p>
             <Button disabled={proofBusy} onClick={() => void onCashRepay()}>
-              ยืนยันจ่ายเงินสด
+              {repayTarget?.mode === 'batch' ? 'ยืนยันจ่ายเงินสดทั้งหมด' : 'ยืนยันจ่ายเงินสด'}
             </Button>
           </div>
           {proofBusy ? <p className="text-sm text-muted">กำลังบันทึก…</p> : null}

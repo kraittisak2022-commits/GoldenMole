@@ -1,0 +1,82 @@
+import type { FaLedgerEntry } from '../types';
+
+export const FUEL_CATEGORY_ID = 'cat-fuel';
+const FUEL_PREFIX = 'fuel:';
+
+export interface FuelMeta {
+  vendor: string;
+  fuelType: string;
+  /** Null when volume in liters was not recorded (e.g. lump-sum pump fill). */
+  liters: number | null;
+}
+
+export function encodeFuelMeta(meta: FuelMeta): string {
+  return `${FUEL_PREFIX}${JSON.stringify({
+    vendor: meta.vendor.trim(),
+    fuelType: meta.fuelType.trim(),
+    liters: meta.liters != null && Number(meta.liters) > 0 ? Number(meta.liters) : null,
+  })}`;
+}
+
+export function parseFuelMeta(entry: Pick<FaLedgerEntry, 'description' | 'quantity' | 'sourceId'>): FuelMeta {
+  if (entry.sourceId && entry.sourceId.startsWith(FUEL_PREFIX)) {
+    try {
+      const parsed = JSON.parse(entry.sourceId.slice(FUEL_PREFIX.length)) as Partial<FuelMeta>;
+      const liters = parsed.liters != null && Number(parsed.liters) > 0 ? Number(parsed.liters) : null;
+      return {
+        vendor: String(parsed.vendor || entry.description || '').trim(),
+        fuelType: String(parsed.fuelType || 'น้ำมัน').trim(),
+        liters,
+      };
+    } catch {
+      // Fall back below
+    }
+  }
+  return {
+    vendor: (entry.description || '').trim(),
+    fuelType: 'น้ำมัน',
+    liters: entry.quantity > 1 ? entry.quantity : null,
+  };
+}
+
+export function formatFuelDescription(meta: FuelMeta): string {
+  const vendor = meta.vendor.trim();
+  const fuelType = meta.fuelType.trim();
+  if (!fuelType) return vendor;
+  if (vendor.includes(fuelType)) return vendor;
+  return `${vendor} (${fuelType})`;
+}
+
+export function isFuelEntry(entry: Pick<FaLedgerEntry, 'categoryId' | 'entryType'>): boolean {
+  return entry.entryType === 'expense' && entry.categoryId === FUEL_CATEGORY_ID;
+}
+
+export interface FuelSummary {
+  count: number;
+  totalLiters: number;
+  totalAmount: number;
+  avgPricePerLiter: number;
+}
+
+export function summarizeFuelEntries(entries: FaLedgerEntry[]): FuelSummary {
+  const fuelRows = entries.filter(isFuelEntry);
+  let totalLiters = 0;
+  let totalAmount = 0;
+  for (const row of fuelRows) {
+    const meta = parseFuelMeta(row);
+    if (meta.liters != null && meta.liters > 0) {
+      totalLiters += meta.liters;
+    }
+    totalAmount += Number(row.amount) || 0;
+  }
+  return {
+    count: fuelRows.length,
+    totalLiters: round2(totalLiters),
+    totalAmount: round2(totalAmount),
+    avgPricePerLiter: totalLiters > 0 ? round2(totalAmount / totalLiters) : 0,
+  };
+}
+
+function round2(n: number): number {
+  return Math.round(n * 100) / 100;
+}

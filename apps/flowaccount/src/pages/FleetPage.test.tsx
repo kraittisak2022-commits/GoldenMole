@@ -1,0 +1,349 @@
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { encodeFleetLogMeta } from '../lib/fleetMeta';
+import { serializeDailyPeriodMeta } from '../lib/payrollMeta';
+import type { FaCategory, FaEmployee, FaFleetAsset, FaFleetLog, FaWorkPeriodSummary } from '../types';
+import FleetPage from './FleetPage';
+
+const listFleetLogs = vi.fn<() => Promise<FaFleetLog[]>>();
+const listFleetAssets = vi.fn<() => Promise<FaFleetAsset[]>>();
+const listCategories = vi.fn<() => Promise<FaCategory[]>>();
+const listEmployees = vi.fn<() => Promise<FaEmployee[]>>();
+const listAllWorkPeriodSummaries = vi.fn<() => Promise<FaWorkPeriodSummary[]>>();
+const syncGoldenMoleFleetMonth = vi.fn();
+
+vi.mock('../auth/AuthProvider', () => ({
+  useAuth: () => ({
+    status: 'authenticated',
+    user: { username: 'boss', displayName: 'Boss', role: 'SuperAdmin' },
+    signIn: vi.fn(),
+    signOut: vi.fn(),
+  }),
+}));
+
+vi.mock('../data/fleetLogs', () => ({
+  listFleetLogs: () => listFleetLogs(),
+  createFleetLog: vi.fn(),
+  upsertFleetLog: vi.fn(),
+  deleteFleetLog: vi.fn(),
+}));
+
+vi.mock('../data/fleetAssets', () => ({
+  listFleetAssets: () => listFleetAssets(),
+  saveFleetAsset: vi.fn(),
+}));
+
+vi.mock('../data/categories', () => ({
+  listCategories: () => listCategories(),
+}));
+
+vi.mock('../data/employees', () => ({
+  listEmployees: () => listEmployees(),
+}));
+
+vi.mock('../data/workPeriodSummaries', () => ({
+  listAllWorkPeriodSummaries: () => listAllWorkPeriodSummaries(),
+}));
+
+vi.mock('../data/goldenMoleFleet', async () => {
+  const actual = await vi.importActual<typeof import('../lib/goldenMoleFleet')>(
+    '../lib/goldenMoleFleet',
+  );
+  return {
+    canSyncGoldenMoleFleetMonth: actual.canSyncGoldenMoleFleetMonth,
+    syncGoldenMoleFleetMonth: (...args: unknown[]) => syncGoldenMoleFleetMonth(...args),
+  };
+});
+
+describe('FleetPage excavator monthly tab', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    syncGoldenMoleFleetMonth.mockResolvedValue({
+      synced: true,
+      stats: {
+        monthKey: '2026-11',
+        truckDayRecords: 114,
+        excavatorDayRecords: 141,
+        activeTruckCount: 5,
+        activeExcavatorCount: 5,
+        createdAssetCount: 0,
+      },
+      upsertedLogCount: 255,
+      deletedLogCount: 0,
+      createdAssetCount: 0,
+    });
+    listCategories.mockResolvedValue([]);
+    listFleetAssets.mockResolvedValue([
+      { id: 'fleet-exc-golden', name: 'SK200-8 (น้องโกลเด้น)', dailyRate: 3800, inactive: false },
+    ]);
+    listFleetLogs.mockResolvedValue([
+      {
+        id: 'flog-exc-2026-10-golden-01',
+        workDate: '2026-10-01',
+        assetId: 'fleet-exc-golden',
+        driverName: encodeFleetLogMeta({ kind: 'excavator_daily', driver: 'ลุงสมจิตร', driverWage: 700 }),
+        workDays: 1,
+        otAmount: 0,
+        incomeAmount: 0,
+        totalCost: 3800,
+        dailyRateSnapshot: 3800,
+        assetNameSnapshot: 'SK200-8 (น้องโกลเด้น)',
+      },
+    ]);
+    listEmployees.mockResolvedValue([
+      { id: 'emp-d1', name: 'ลุงสมจิตร', type: 'daily_driver', basePay: 700, inactive: false },
+    ]);
+    listAllWorkPeriodSummaries.mockResolvedValue([
+      {
+        id: 'wps-1',
+        periodKey: '2026-10:1-15',
+        employeeId: 'emp-d1',
+        paid: true,
+        specialAmount: 0,
+        advanceAmount: 0,
+        notes: serializeDailyPeriodMeta({
+          otHours: 5,
+          otRate: 100,
+          otAmount: 500,
+          nightCount: 0,
+          nightRate: 200,
+          nightAmount: 0,
+          note: '',
+        }),
+      },
+    ]);
+  });
+
+  it('loads payroll summaries and shows driver OT without รวมวันทำงานเครื่องจักร card on excavator tab', async () => {
+    render(
+      <MemoryRouter initialEntries={['/fleet?month=2026-10']}>
+        <FleetPage />
+      </MemoryRouter>,
+    );
+
+    const user = userEvent.setup();
+    const excTab = await screen.findByRole('tab', { name: 'รถแม็คโคร (รายเดือน)' });
+    await user.click(excTab);
+
+    await waitFor(() => {
+      expect(screen.getByText('OT คนขับรถ (จากเงินเดือน)')).toBeInTheDocument();
+    });
+
+    expect(screen.queryByText('รวมวันทำงานเครื่องจักร')).not.toBeInTheDocument();
+    expect(screen.getByText('500 บาท')).toBeInTheDocument();
+    expect(screen.getByText('5,000 บาท')).toBeInTheDocument();
+  });
+
+  it('opens directly on the excavator tab when ?tab=excavators is in the URL', async () => {
+    render(
+      <MemoryRouter initialEntries={['/fleet?month=2026-10&tab=excavators']}>
+        <FleetPage />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('OT คนขับรถ (จากเงินเดือน)')).toBeInTheDocument();
+    });
+    expect(screen.getByRole('tab', { name: 'รถแม็คโคร (รายเดือน)' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+  });
+
+  it('keeps the trucks month selector compact inline with period toggle and action buttons', async () => {
+    render(
+      <MemoryRouter initialEntries={['/fleet?month=2026-10']}>
+        <FleetPage />
+      </MemoryRouter>,
+    );
+
+    const monthSelect = await screen.findByLabelText('เลือกเดือน');
+    expect(monthSelect.className).toContain('w-auto');
+    expect(screen.getByRole('button', { name: 'เดือนก่อน' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'เดือนถัดไป' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'งวด 1 (วันที่ 1–15)' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(screen.getByRole('button', { name: '+ เพิ่มรถบรรทุก' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '+ เพิ่มงานรายเที่ยว' })).toBeInTheDocument();
+  });
+
+  it('shows รวมค่ารถทั้งเดือน (งวด 1 + 2 daily + trip, excluding excavator & other months) instead of รวมวันทำงานทั้งหมด', async () => {
+    listFleetAssets.mockResolvedValue([
+      { id: 'fleet-truck-1', name: 'รถพี่โก', dailyRate: 3000, inactive: false },
+      { id: 'fleet-exc-golden', name: 'SK200-8 (น้องโกลเด้น)', dailyRate: 3800, inactive: false },
+    ]);
+    listFleetLogs.mockResolvedValue([
+      // Oct P1 truck daily: 3,000
+      {
+        id: 'flog-td-p1',
+        workDate: '2026-10-03',
+        assetId: 'fleet-truck-1',
+        driverName: encodeFleetLogMeta({ kind: 'truck_daily', truckType: 'รถหกล้อ', paid: true }),
+        workDays: 1,
+        otAmount: 0,
+        incomeAmount: 0,
+        totalCost: 3000,
+        dailyRateSnapshot: 3000,
+        assetNameSnapshot: 'รถพี่โก',
+      },
+      // Oct P1 truck trip: 1,200
+      {
+        id: 'flog-tt-p1',
+        workDate: '2026-10-05',
+        assetId: 'fleet-truck-1',
+        driverName: encodeFleetLogMeta({
+          kind: 'truck_trip',
+          periodKey: '2026-10:1-15',
+          truckType: 'รถหกล้อ',
+          driver: 'พี่โก',
+          route: 'บ้านปลวก',
+          advance: 0,
+        }),
+        workDays: 4,
+        otAmount: 0,
+        incomeAmount: 0,
+        totalCost: 1200,
+        dailyRateSnapshot: 300,
+        assetNameSnapshot: 'รถพี่โก',
+      },
+      // Oct P2 truck daily: 6,000
+      {
+        id: 'flog-td-p2',
+        workDate: '2026-10-18',
+        assetId: 'fleet-truck-1',
+        driverName: encodeFleetLogMeta({ kind: 'truck_daily', truckType: 'รถหกล้อ', paid: false }),
+        workDays: 2,
+        otAmount: 0,
+        incomeAmount: 0,
+        totalCost: 6000,
+        dailyRateSnapshot: 3000,
+        assetNameSnapshot: 'รถพี่โก',
+      },
+      // Oct P2 truck trip: 900
+      {
+        id: 'flog-tt-p2',
+        workDate: '2026-10-20',
+        assetId: 'fleet-truck-1',
+        driverName: encodeFleetLogMeta({
+          kind: 'truck_trip',
+          periodKey: '2026-10:16-end',
+          truckType: 'รถหกล้อ',
+          driver: 'พี่โก',
+          route: 'ท่าทราย',
+          advance: 0,
+        }),
+        workDays: 3,
+        otAmount: 0,
+        incomeAmount: 0,
+        totalCost: 900,
+        dailyRateSnapshot: 300,
+        assetNameSnapshot: 'รถพี่โก',
+      },
+      // Oct excavator (must NOT be counted in truck monthly total)
+      {
+        id: 'flog-exc-oct',
+        workDate: '2026-10-01',
+        assetId: 'fleet-exc-golden',
+        driverName: encodeFleetLogMeta({ kind: 'excavator_daily', driver: 'ลุงสมจิตร', driverWage: 700 }),
+        workDays: 1,
+        otAmount: 0,
+        incomeAmount: 0,
+        totalCost: 3800,
+        dailyRateSnapshot: 3800,
+        assetNameSnapshot: 'SK200-8 (น้องโกลเด้น)',
+      },
+      // Sep truck daily (other month, must NOT be counted)
+      {
+        id: 'flog-td-sep',
+        workDate: '2026-09-10',
+        assetId: 'fleet-truck-1',
+        driverName: encodeFleetLogMeta({ kind: 'truck_daily', truckType: 'รถหกล้อ', paid: true }),
+        workDays: 1,
+        otAmount: 0,
+        incomeAmount: 0,
+        totalCost: 9999,
+        dailyRateSnapshot: 9999,
+        assetNameSnapshot: 'รถพี่โก',
+      },
+    ]);
+
+    render(
+      <MemoryRouter initialEntries={['/fleet?month=2026-10']}>
+        <FleetPage />
+      </MemoryRouter>,
+    );
+
+    // Full month truck total = 3,000 + 1,200 + 6,000 + 900 = 11,100 บาท
+    await waitFor(() => {
+      expect(screen.getByText('รวมค่ารถทั้งเดือน')).toBeInTheDocument();
+    });
+    expect(screen.queryByText('รวมวันทำงานทั้งหมด')).not.toBeInTheDocument();
+    expect(screen.getByText('11,100 บาท')).toBeInTheDocument();
+    // Period 1 total = 3,000 + 1,200 = 4,200 บาท
+    expect(screen.getByText('4,200 บาท')).toBeInTheDocument();
+
+    // Switch to period 2 -> monthly total stays 11,100 บาท while period total updates to 6,900 บาท
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'งวด 2 (วันที่ 16–สิ้นเดือน)' }));
+    expect(screen.getByText('11,100 บาท')).toBeInTheDocument();
+    expect(screen.getByText('6,900 บาท')).toBeInTheDocument();
+  });
+
+  it('does not sync or render the GoldenMole sync bar for October 2026', async () => {
+    render(
+      <MemoryRouter initialEntries={['/fleet?month=2026-10']}>
+        <FleetPage />
+      </MemoryRouter>,
+    );
+
+    await screen.findByLabelText('เลือกเดือน');
+    expect(syncGoldenMoleFleetMonth).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'ดึงการใช้รถจากเว็บหลัก' })).not.toBeInTheDocument();
+  });
+
+  it('auto-syncs November 2026 from GoldenMole and supports manual force sync', async () => {
+    render(
+      <MemoryRouter initialEntries={['/fleet?month=2026-11']}>
+        <FleetPage />
+      </MemoryRouter>,
+    );
+
+    const syncBtn = await screen.findByRole('button', { name: 'ดึงการใช้รถจากเว็บหลัก' });
+    await waitFor(() => {
+      expect(syncGoldenMoleFleetMonth).toHaveBeenCalledWith('2026-11', { mode: 'auto' });
+    });
+
+    const user = userEvent.setup();
+    await user.click(syncBtn);
+
+    await waitFor(() => {
+      expect(syncGoldenMoleFleetMonth).toHaveBeenCalledWith('2026-11', { mode: 'force' });
+    });
+    expect(
+      await screen.findByText(/ดึงข้อมูลการใช้รถจากเว็บหลักประจำเดือน พฤศจิกายน 2569 แล้ว/),
+    ).toBeInTheDocument();
+  });
+
+  it('auto-syncs when switching month from October 2026 to November 2026', async () => {
+    render(
+      <MemoryRouter initialEntries={['/fleet?month=2026-10']}>
+        <FleetPage />
+      </MemoryRouter>,
+    );
+
+    const nextBtn = await screen.findByRole('button', { name: 'เดือนถัดไป' });
+    expect(syncGoldenMoleFleetMonth).not.toHaveBeenCalled();
+
+    const user = userEvent.setup();
+    await user.click(nextBtn);
+
+    await waitFor(() => {
+      expect(syncGoldenMoleFleetMonth).toHaveBeenCalledWith('2026-11', { mode: 'auto' });
+    });
+    expect(screen.getByRole('button', { name: 'ดึงการใช้รถจากเว็บหลัก' })).toBeInTheDocument();
+  });
+});

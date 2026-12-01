@@ -1,7 +1,11 @@
 import { supabase } from '../lib/supabase';
-import type { FaReimbursement, PayerReimbSummary } from '../types';
+import type { EntryType, FaReimbursement, PayerReimbSummary } from '../types';
 import { newId } from '../types';
 import { saveLedgerEntry } from './ledger';
+
+export function linkedReimbursementIdForLedger(ledgerEntryId: string): string {
+  return `reimb-led-${ledgerEntryId}`;
+}
 
 const map = (row: any): FaReimbursement => ({
   id: row.id,
@@ -200,6 +204,150 @@ export async function attachRepaymentProof(input: {
   proofUrl: string;
 }): Promise<FaReimbursement> {
   return markReimbursementRepaid({ id: input.id, method: 'slip', proofUrl: input.proofUrl });
+}
+
+export async function markReimbursementsRepaidBatch(input: {
+  ids: string[];
+  method: 'slip' | 'cash';
+  proofUrl?: string | null;
+}): Promise<FaReimbursement[]> {
+  const uniqueIds = [...new Set(input.ids.filter(Boolean))];
+  if (uniqueIds.length === 0) {
+    throw new Error('ไม่พบรายการที่ต้องการบันทึกการจ่ายคืน');
+  }
+  if (input.method === 'slip' && !input.proofUrl) {
+    throw new Error('กรุณาแนบไฟล์สลิป');
+  }
+
+  const results: FaReimbursement[] = [];
+  for (const id of uniqueIds) {
+    results.push(
+      await markReimbursementRepaid({
+        id,
+        method: input.method,
+        proofUrl: input.proofUrl,
+      }),
+    );
+  }
+  return results;
+}
+
+/**
+ * Syncs a manual ledger expense entry that has a selected payer into fa_reimbursements
+ * as an approved, unpaid claim linked via ledger_entry_id (preventing duplicate ledger
+ * entries when repaid). Clearing the payer removes the linked row only while unpaid.
+ */
+export async function syncLedgerEntryToReimbursement(input: {
+  ledgerEntryId: string;
+  date: string;
+  description: string;
+  categoryId: string;
+  quantity?: number;
+  amount: number;
+  entryType?: EntryType;
+  payer: { payerId: string | null; payerName: string } | null;
+  approvedBy?: string | null;
+}): Promise<FaReimbursement | null> {
+  const linkedId = linkedReimbursementIdForLedger(input.ledgerEntryId);
+  const { data: existing, error: fetchError } = await supabase
+    .from('fa_reimbursements')
+    .select('*')
+    .eq('id', linkedId)
+    .maybeSingle();
+  if (fetchError) throw new Error(fetchError.message);
+
+  const payerName = input.payer?.payerName?.trim() || '';
+  const shouldSync = Boolean(payerName) && input.entryType !== 'income';
+
+  if (!shouldSync) {
+    if (existing && !existing.repaid_at && !existing.repayment_proof_url) {
+      const { error: delError } = await supabase
+        .from('fa_reimbursements')
+        .delete()
+        .eq('id', linkedId);
+      if (delError) throw new Error(delError.message);
+      return null;
+    }
+    return existing ? map(existing) : null;
+  }
+
+  const qty = Number(input.quantity);
+  const normalizedQty = qty > 0 ? qty : 1;
+  const normalizedAmount = Number(input.amount) || 0;
+
+  if (existing) {
+    const { data, error } = await supabase
+      .from('fa_reimbursements')
+      .update({
+        date: input.date,
+        payer_id: input.payer?.payerId || null,
+        payer_name: payerName,
+        description: input.description.trim(),
+        quantity: normalizedQty,
+        amount: normalizedAmount,
+        approved_category_id: input.categoryId,
+      })
+      .eq('id', linkedId)
+      .select('*')
+      .single();
+    if (error) throw new Error(error.message);
+    return map(data);
+  }
+
+  const row = {
+    id: linkedId,
+    date: input.date,
+    payer_id: input.payer?.payerId || null,
+    payer_name: payerName,
+    description: input.description.trim(),
+    quantity: normalizedQty,
+    amount: normalizedAmount,
+    status: 'approved' as const,
+    approved_category_id: input.categoryId,
+    ledger_entry_id: input.ledgerEntryId,
+    approved_by: input.approvedBy || 'admin',
+    approved_at: new Date().toISOString(),
+  };
+
+  const { data, error } = await supabase
+    .from('fa_reimbursements')
+    .upsert(row)
+    .select('*')
+    .single();
+  if (error) throw new Error(error.message);
+  return map(data);
+}
+
+/**
+ * Cleans up foreign-key references in fa_reimbursements before deleting a ledger entry:
+ * deletes unpaid ledger-synced rows, and clears ledger_entry_id on already-repaid or
+ * claim-originated rows so repayment history stays intact.
+ */
+export async function detachOrDeleteLinkedReimbursement(ledgerEntryId: string): Promise<void> {
+  const linkedId = linkedReimbursementIdForLedger(ledgerEntryId);
+  const { data: linkedRows, error: fetchError } = await supabase
+    .from('fa_reimbursements')
+    .select('*')
+    .eq('ledger_entry_id', ledgerEntryId);
+  if (fetchError) throw new Error(fetchError.message);
+
+  for (const row of linkedRows || []) {
+    const isUnpaidLedgerSync =
+      row.id === linkedId && !row.repaid_at && !row.repayment_proof_url;
+    if (isUnpaidLedgerSync) {
+      const { error: delError } = await supabase
+        .from('fa_reimbursements')
+        .delete()
+        .eq('id', row.id);
+      if (delError) throw new Error(delError.message);
+    } else {
+      const { error: updError } = await supabase
+        .from('fa_reimbursements')
+        .update({ ledger_entry_id: null })
+        .eq('id', row.id);
+      if (updError) throw new Error(updError.message);
+    }
+  }
 }
 
 export function buildPayerSummaries(rows: FaReimbursement[]): PayerReimbSummary[] {
