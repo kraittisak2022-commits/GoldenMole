@@ -62,18 +62,25 @@ export function summarizeFuelEntries(entries: FaLedgerEntry[]): FuelSummary {
   const fuelRows = entries.filter(isFuelEntry);
   let totalLiters = 0;
   let totalAmount = 0;
+  let pricedLiters = 0;
+  let pricedAmount = 0;
   for (const row of fuelRows) {
     const meta = parseFuelMeta(row);
+    const amt = Number(row.amount) || 0;
     if (meta.liters != null && meta.liters > 0) {
       totalLiters += meta.liters;
+      if (amt > 0) {
+        pricedLiters += meta.liters;
+        pricedAmount += amt;
+      }
     }
-    totalAmount += Number(row.amount) || 0;
+    totalAmount += amt;
   }
   return {
     count: fuelRows.length,
     totalLiters: round2(totalLiters),
     totalAmount: round2(totalAmount),
-    avgPricePerLiter: totalLiters > 0 ? round2(totalAmount / totalLiters) : 0,
+    avgPricePerLiter: pricedLiters > 0 ? round2(pricedAmount / pricedLiters) : 0,
   };
 }
 

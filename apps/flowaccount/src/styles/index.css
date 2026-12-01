@@ -261,6 +261,8 @@
   }
 
   .payslip-sheet {
+    font-size: 11px;
+    line-height: 1.35;
     break-inside: avoid;
     page-break-inside: avoid;
   }

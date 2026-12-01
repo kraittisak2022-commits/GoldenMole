@@ -1,8 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildFuelPurchasePriceTimeline,
+  buildGoldenMoleFuelPurchaseSyncPlan,
+  canSyncGoldenMoleFuelPurchasesMonth,
   classifyGoldenMoleFuelRow,
+  GM_FUEL_DEFAULT_VENDOR,
+  GM_FUEL_LEDGER_ID_PREFIX,
   GOLDENMOLE_FUEL_SALES_MONTH_KEY,
+  GOLDENMOLE_FUEL_SYNC_MIN_MONTH_KEY,
+  isGoldenMoleFuelLedgerId,
+  isGoldenMoleFuelSalesMonth,
+  isGoldenMoleFuelStockInRow,
   resolveFuelSales,
   summarizeFuelSales,
   transformGoldenMoleFuelRows,
@@ -10,6 +18,7 @@ import {
   type GoldenMoleFuelDbRow,
   type GoldenMoleVehicleRow,
 } from './goldenMoleFuel';
+import { parseFuelMeta } from './fuelMeta';
 import type { FaLedgerEntry } from '../types';
 
 function makeDbRow(overrides: Partial<GoldenMoleFuelDbRow> = {}): GoldenMoleFuelDbRow {
@@ -329,5 +338,261 @@ describe('buildFuelPurchasePriceTimeline & resolveFuelSales', () => {
     });
     expect(byAmount[0].pricePerLiter).toBe(41);
     expect(byAmount[0].amount).toBe(20500);
+  });
+});
+
+describe('GoldenMole fuel month gates & StockIn purchase sync plan', () => {
+  it('enforces month gates: sales out >= 2026-10 and purchase sync >= 2026-11', () => {
+    expect(GOLDENMOLE_FUEL_SYNC_MIN_MONTH_KEY).toBe('2026-11');
+    expect(isGoldenMoleFuelSalesMonth('2026-09')).toBe(false);
+    expect(isGoldenMoleFuelSalesMonth('2026-10')).toBe(true);
+    expect(isGoldenMoleFuelSalesMonth('2026-11')).toBe(true);
+    expect(isGoldenMoleFuelSalesMonth('2026-12')).toBe(true);
+
+    expect(canSyncGoldenMoleFuelPurchasesMonth('2026-10')).toBe(false);
+    expect(canSyncGoldenMoleFuelPurchasesMonth('2026-11')).toBe(true);
+    expect(canSyncGoldenMoleFuelPurchasesMonth('2026-12')).toBe(true);
+
+    expect(isGoldenMoleFuelLedgerId(`${GM_FUEL_LEDGER_ID_PREFIX}tx-1`)).toBe(true);
+    expect(isGoldenMoleFuelLedgerId('led-oct26-fuel-01')).toBe(false);
+  });
+
+  it('recognizes only main-tank StockIn rows with positive liters (excludes Transfer/Withdraw/Adjust)', () => {
+    expect(
+      isGoldenMoleFuelStockInRow(
+        makeDbRow({
+          sub_category: 'StockIn',
+          fuel_movement: 'stock_in',
+          fuel_tank: 'main',
+          quantity: 8600,
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      isGoldenMoleFuelStockInRow(
+        makeDbRow({
+          sub_category: 'Transfer',
+          fuel_movement: 'stock_in',
+          fuel_tank: 'reserve',
+          quantity: 600,
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      isGoldenMoleFuelStockInRow(
+        makeDbRow({
+          sub_category: 'Withdraw',
+          fuel_movement: 'stock_out',
+          quantity: 1200,
+        }),
+      ),
+    ).toBe(false);
+  });
+
+  it('skips months before 2026-11 without producing any writes or deletes', () => {
+    const plan = buildGoldenMoleFuelPurchaseSyncPlan({
+      monthKey: '2026-10',
+      transactions: [
+        makeDbRow({
+          id: 'in-oct',
+          date: '2026-10-01',
+          sub_category: 'StockIn',
+          fuel_movement: 'stock_in',
+          quantity: 12000,
+          amount: 420000,
+        }),
+      ],
+      existingLedgerEntries: [],
+    });
+    expect(plan.entriesToUpsert).toHaveLength(0);
+    expect(plan.entryIdsToDelete).toHaveLength(0);
+    expect(plan.stats.stockInRecords).toBe(0);
+  });
+
+  it('syncs Nov 2026 StockIn rows into cat-fuel entries with liters, inherited paidBy, and 0 amount when unpriced', () => {
+    const octExisting: FaLedgerEntry[] = [
+      {
+        id: 'led-oct26-fuel-01',
+        date: '2026-10-01',
+        description: 'คลังน้ำมันลำปาง (ดีเซล)',
+        categoryId: 'cat-fuel',
+        entryType: 'expense',
+        quantity: 12000,
+        amount: 470280,
+        paidBy: 'AB',
+        source: 'manual',
+        sourceId: 'fuel:{"vendor":"คลังน้ำมันลำปาง","fuelType":"ดีเซล","liters":12000}',
+      },
+    ];
+
+    const plan = buildGoldenMoleFuelPurchaseSyncPlan({
+      monthKey: '2026-11',
+      transactions: [
+        makeDbRow({
+          id: 'gm-nov-1',
+          date: '2026-11-12',
+          sub_category: 'StockIn',
+          fuel_movement: 'stock_in',
+          fuel_tank: 'main',
+          fuel_type: 'Diesel',
+          quantity: 8600,
+          amount: 0,
+          unit_price: null,
+        }),
+        makeDbRow({
+          id: 'gm-nov-2',
+          date: '2026-11-24',
+          sub_category: 'StockIn',
+          fuel_movement: 'stock_in',
+          fuel_tank: 'main',
+          fuel_type: 'Benzine',
+          quantity: 500,
+          amount: 0,
+          unit_price: 38.5,
+        }),
+        // Transfer row must be ignored
+        makeDbRow({
+          id: 'gm-xfer',
+          date: '2026-11-12',
+          sub_category: 'Transfer',
+          fuel_movement: 'stock_in',
+          fuel_tank: 'reserve',
+          quantity: 600,
+        }),
+      ],
+      existingLedgerEntries: octExisting,
+    });
+
+    expect(plan.stats.stockInRecords).toBe(2);
+    expect(plan.stats.totalLiters).toBe(9100);
+    expect(plan.entryIdsToDelete).toHaveLength(0);
+    expect(plan.entriesToUpsert).toHaveLength(2);
+
+    const first = plan.entriesToUpsert[0];
+    expect(first).toMatchObject({
+      id: `${GM_FUEL_LEDGER_ID_PREFIX}gm-nov-1`,
+      date: '2026-11-12',
+      categoryId: 'cat-fuel',
+      entryType: 'expense',
+      quantity: 8600,
+      amount: 0,
+      paidBy: 'AB',
+      source: 'manual',
+      createdBy: 'goldenmole',
+    });
+    expect(parseFuelMeta(first)).toEqual({
+      vendor: GM_FUEL_DEFAULT_VENDOR,
+      fuelType: 'ดีเซล',
+      liters: 8600,
+    });
+
+    const second = plan.entriesToUpsert[1];
+    expect(second).toMatchObject({
+      id: `${GM_FUEL_LEDGER_ID_PREFIX}gm-nov-2`,
+      date: '2026-11-24',
+      quantity: 500,
+      amount: 19250,
+      paidBy: 'AB',
+    });
+    expect(parseFuelMeta(second)).toEqual({
+      vendor: GM_FUEL_DEFAULT_VENDOR,
+      fuelType: 'เบนซิน',
+      liters: 500,
+    });
+  });
+
+  it('preserves user-edited vendor, amount, paidBy, and payer even in force mode when GoldenMole has amount=0, and skips duplicate manual bills', () => {
+    const existing: FaLedgerEntry[] = [
+      // Previously synced row edited by accountant with real vendor, price, payer, and paidBy='A'
+      {
+        id: `${GM_FUEL_LEDGER_ID_PREFIX}gm-nov-1`,
+        date: '2026-11-12',
+        description: 'คลังน้ำมันลำปาง (ดีเซล)',
+        categoryId: 'cat-fuel',
+        entryType: 'expense',
+        quantity: 8600,
+        amount: 355094,
+        paidBy: 'A',
+        source: 'manual',
+        sourceId:
+          'fuel:{"vendor":"คลังน้ำมันลำปาง","fuelType":"ดีเซล","liters":8600,"payerId":"p1","payerName":"พี่กั้ง"}',
+      },
+      // Manual bill for same date & liters as gm-nov-2 -> must NOT duplicate
+      {
+        id: 'led-manual-nov-24',
+        date: '2026-11-24',
+        description: 'คลังน้ำมันลำปาง (ดีเซล)',
+        categoryId: 'cat-fuel',
+        entryType: 'expense',
+        quantity: 8000,
+        amount: 330320,
+        paidBy: 'AB',
+        source: 'manual',
+        sourceId: 'fuel:{"vendor":"คลังน้ำมันลำปาง","fuelType":"ดีเซล","liters":8000}',
+      },
+      // Stale unpriced synced row removed from main web -> should be deleted
+      {
+        id: `${GM_FUEL_LEDGER_ID_PREFIX}gm-removed-unpriced`,
+        date: '2026-11-05',
+        description: `${GM_FUEL_DEFAULT_VENDOR} (ดีเซล)`,
+        categoryId: 'cat-fuel',
+        entryType: 'expense',
+        quantity: 100,
+        amount: 0,
+        paidBy: 'AB',
+        source: 'manual',
+        sourceId: `fuel:{"vendor":"${GM_FUEL_DEFAULT_VENDOR}","fuelType":"ดีเซล","liters":100}`,
+      },
+      // Stale PRICED synced row -> must NEVER be deleted automatically
+      {
+        id: `${GM_FUEL_LEDGER_ID_PREFIX}gm-removed-priced`,
+        date: '2026-11-06',
+        description: 'คลังน้ำมันลำปาง (ดีเซล)',
+        categoryId: 'cat-fuel',
+        entryType: 'expense',
+        quantity: 500,
+        amount: 20000,
+        paidBy: 'AB',
+        source: 'manual',
+        sourceId: 'fuel:{"vendor":"คลังน้ำมันลำปาง","fuelType":"ดีเซล","liters":500}',
+      },
+    ];
+
+    const txs: GoldenMoleFuelDbRow[] = [
+      makeDbRow({
+        id: 'gm-nov-1',
+        date: '2026-11-12',
+        sub_category: 'StockIn',
+        fuel_movement: 'stock_in',
+        quantity: 8600,
+        amount: 0,
+      }),
+      makeDbRow({
+        id: 'gm-nov-2',
+        date: '2026-11-24',
+        sub_category: 'StockIn',
+        fuel_movement: 'stock_in',
+        quantity: 8000,
+        amount: 0,
+      }),
+    ];
+
+    const autoPlan = buildGoldenMoleFuelPurchaseSyncPlan({
+      monthKey: '2026-11',
+      transactions: txs,
+      existingLedgerEntries: existing,
+      mode: 'auto',
+    });
+    expect(autoPlan.entriesToUpsert).toHaveLength(0);
+    expect(autoPlan.entryIdsToDelete).toEqual([`${GM_FUEL_LEDGER_ID_PREFIX}gm-removed-unpriced`]);
+
+    const forcePlan = buildGoldenMoleFuelPurchaseSyncPlan({
+      monthKey: '2026-11',
+      transactions: txs,
+      existingLedgerEntries: existing,
+      mode: 'force',
+    });
+    expect(forcePlan.entriesToUpsert).toHaveLength(0);
+    expect(forcePlan.entryIdsToDelete).toEqual([`${GM_FUEL_LEDGER_ID_PREFIX}gm-removed-unpriced`]);
   });
 });

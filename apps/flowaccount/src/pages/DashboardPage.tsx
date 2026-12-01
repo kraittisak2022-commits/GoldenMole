@@ -15,7 +15,7 @@ import { listAllWorkPeriodSummaries } from '../data/workPeriodSummaries';
 import { getFleetLogMonth, parseFleetLogMeta } from '../lib/fleetMeta';
 import {
   buildFuelPurchasePriceTimeline,
-  GOLDENMOLE_FUEL_SALES_MONTH_KEY,
+  isGoldenMoleFuelSalesMonth,
   resolveFuelSales,
   summarizeFuelSales,
   type FuelSaleOverride,
@@ -87,7 +87,7 @@ export default function DashboardPage() {
     void (async () => {
       setLoading(true);
       try {
-        const [led, cats, emps, wlogs, ps, advs, fAssets, flogs, reimb, gmFuel, saleOvs] = await Promise.all([
+        const [led, cats, emps, wlogs, ps, advs, fAssets, flogs, reimb, saleOvs] = await Promise.all([
           listLedgerEntries(),
           listCategories({ includeArchived: true }),
           listEmployees({ includeInactive: true }),
@@ -97,7 +97,6 @@ export default function DashboardPage() {
           listFleetAssets({ includeInactive: true }),
           listFleetLogs(),
           listReimbursements(),
-          listGoldenMoleFuelRecords(GOLDENMOLE_FUEL_SALES_MONTH_KEY).catch(() => [] as GoldenMoleFuelRecord[]),
           listFuelSaleOverrides().catch(() => ({} as Record<string, FuelSaleOverride>)),
         ]);
         setLedger(led);
@@ -108,7 +107,6 @@ export default function DashboardPage() {
         setAdvances(advs);
         setFleetAssets(fAssets);
         setFleetLogs(flogs);
-        setGmFuelRecords(gmFuel);
         setFuelSaleOverrides(saleOvs);
         setPendingReimb(reimb.filter((r) => r.status === 'pending').length);
 
@@ -176,17 +174,33 @@ export default function DashboardPage() {
     return collectMonthKeys(allDates, currentMonthKey());
   }, [mergedLedger, workLogs, fleetLogs]);
 
+  useEffect(() => {
+    if (!isGoldenMoleFuelSalesMonth(monthKey)) {
+      setGmFuelRecords([]);
+      return;
+    }
+    let cancelled = false;
+    void listGoldenMoleFuelRecords(monthKey)
+      .then((rows) => {
+        if (!cancelled) setGmFuelRecords(rows);
+      })
+      .catch(() => {
+        if (!cancelled) setGmFuelRecords([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [monthKey]);
+
   const fuelPurchaseTimeline = useMemo(
     () => buildFuelPurchasePriceTimeline(ledger),
     [ledger],
   );
 
   const fuelSalesSummary = useMemo(() => {
-    if (monthKey !== GOLDENMOLE_FUEL_SALES_MONTH_KEY) return null;
-    const octoberRecords = gmFuelRecords.filter((r) =>
-      r.date.startsWith(GOLDENMOLE_FUEL_SALES_MONTH_KEY),
-    );
-    const resolved = resolveFuelSales(octoberRecords, fuelPurchaseTimeline, fuelSaleOverrides);
+    if (!isGoldenMoleFuelSalesMonth(monthKey)) return null;
+    const monthRecords = gmFuelRecords.filter((r) => r.date.startsWith(monthKey));
+    const resolved = resolveFuelSales(monthRecords, fuelPurchaseTimeline, fuelSaleOverrides);
     return summarizeFuelSales(resolved);
   }, [monthKey, gmFuelRecords, fuelPurchaseTimeline, fuelSaleOverrides]);
 

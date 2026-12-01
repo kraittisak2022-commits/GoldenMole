@@ -53,6 +53,7 @@ import Card from './ui/Card';
 import Field from './ui/Field';
 import Input from './ui/Input';
 import Select from './ui/Select';
+import PayslipPrintPageStyle from './PayslipPrintPageStyle';
 
 export type SlipMode = 'daily' | 'monthly';
 
@@ -122,91 +123,99 @@ function DailySlipSheet({
   signDateLabel: string;
   pageBreakBefore: boolean;
 }) {
-  const { emp, empIndex, totals, meta, paymentMethod, paid, offDays, periodLabel } = slip;
+  const { emp, empIndex, totals, meta, paymentMethod, offDays, periodLabel } = slip;
   const roleLabel = isNightGuardOnlyEmployee(emp) ? 'คนนอนเฝ้าท่า' : EMPLOYEE_TYPE_LABEL[emp.type];
 
   return (
     <div
-      className={`payslip-sheet mx-auto max-w-[760px] rounded-lg border border-border bg-white p-6 text-ink shadow-sm sm:p-8 print:max-w-none print:border-0 print:p-4 print:shadow-none ${
+      className={`payslip-sheet mx-auto max-w-[560px] rounded-lg border border-border bg-white p-6 text-ink shadow-sm sm:p-7 print:max-w-none print:border-0 print:p-0 print:shadow-none ${
         pageBreakBefore ? 'report-page-break' : ''
       }`}
     >
-      <header className="border-b-2 border-slate-900 pb-4 text-center">
-        <p className="text-xs font-medium uppercase tracking-widest text-muted">GoldenMole · FlowAccount</p>
-        <h3 className="mt-1 text-xl font-semibold">ใบแจ้งค่าแรงพนักงาน / สลิปเงินเดือน (PAY SLIP)</h3>
-        <p className="mt-1 text-sm text-muted">{periodLabel} · แผนกท่าทรายและรถขุด</p>
+      <header className="border-b-2 border-slate-900 pb-4 text-center print:pb-2">
+        <p className="text-xs font-medium uppercase tracking-widest text-muted print:text-[10px]">
+          GoldenMole · FlowAccount
+        </p>
+        <h3 className="mt-1 text-xl font-semibold print:mt-0.5 print:text-base">
+          ใบแจ้งค่าแรงพนักงาน / สลิปเงินเดือน (PAY SLIP)
+        </h3>
+        <p className="mt-1 text-sm text-muted print:mt-0.5 print:text-xs">
+          {periodLabel} · แผนกท่าทรายและรถขุด
+        </p>
       </header>
 
-      <dl className="mt-5 grid grid-cols-2 gap-x-6 gap-y-2.5 rounded-md bg-slate-50 p-4 text-sm">
+      <dl className="mt-5 grid grid-cols-2 gap-x-6 gap-y-2.5 rounded-md bg-slate-50 p-4 text-sm print:mt-2.5 print:grid-cols-3 print:gap-x-3 print:gap-y-1.5 print:p-2.5 print:text-xs">
         <div>
-          <dt className="text-xs text-muted">รายชื่อคนงาน</dt>
+          <dt className="text-xs text-muted print:text-[10px]">รายชื่อคนงาน</dt>
           <dd className="font-semibold text-ink">{emp.name}</dd>
         </div>
         <div>
-          <dt className="text-xs text-muted">รหัส / ลำดับ</dt>
+          <dt className="text-xs text-muted print:text-[10px]">รหัส / ลำดับ</dt>
           <dd className="tabular-nums">{empIndex}</dd>
         </div>
         <div>
-          <dt className="text-xs text-muted">แผนก / หน้าที่</dt>
+          <dt className="text-xs text-muted print:text-[10px]">แผนก / หน้าที่</dt>
           <dd>{roleLabel}</dd>
         </div>
         <div>
-          <dt className="text-xs text-muted">อัตราค่าแรง/วัน</dt>
+          <dt className="text-xs text-muted print:text-[10px]">อัตราค่าแรง/วัน</dt>
           <dd className="tabular-nums font-medium">{formatMoney(emp.basePay)} บาท</dd>
         </div>
         {paymentMethod ? (
           <div>
-            <dt className="text-xs text-muted">ช่องทางรับเงิน</dt>
+            <dt className="text-xs text-muted print:text-[10px]">ช่องทางรับเงิน</dt>
             <dd className="font-medium text-ink">{PAYROLL_PAYMENT_METHOD_LABEL[paymentMethod]}</dd>
           </div>
         ) : null}
       </dl>
 
-      <div className="mt-6">
-        <h4 className="text-xs font-semibold uppercase tracking-wide text-muted">รายการได้ (Earnings)</h4>
-        <table className="mt-2 w-full text-sm">
+      <div className="mt-6 print:mt-3">
+        <h4 className="text-xs font-semibold uppercase tracking-wide text-muted print:text-[10px]">
+          รายการได้ (Earnings)
+        </h4>
+        <table className="mt-2 w-full text-sm print:mt-1 print:text-xs">
           <thead>
-            <tr className="border-b border-border text-left text-xs text-muted">
-              <th className="py-2 font-medium">รายการ</th>
-              <th className="py-2 text-right font-medium">จำนวน/หน่วย</th>
-              <th className="py-2 text-right font-medium">อัตรา (บาท)</th>
-              <th className="py-2 text-right font-medium">จำนวนเงิน (บาท)</th>
+            <tr className="border-b border-border text-left text-xs text-muted print:text-[11px]">
+              <th className="py-2 font-medium print:py-1">รายการ</th>
+              <th className="py-2 text-right font-medium print:py-1">จำนวน/หน่วย</th>
+              <th className="py-2 text-right font-medium print:py-1">อัตรา (บาท)</th>
+              <th className="py-2 text-right font-medium print:py-1">จำนวนเงิน (บาท)</th>
             </tr>
           </thead>
           <tbody>
             <tr className="border-b border-border">
-              <td className="py-2">1. ค่าแรงทำงานปกติ</td>
-              <td className="py-2 text-right tabular-nums">{formatMoney(totals.workedDays)} วัน</td>
-              <td className="py-2 text-right tabular-nums">{formatMoney(emp.basePay)}</td>
-              <td className="py-2 text-right tabular-nums">{formatMoney(totals.regularWage)}</td>
+              <td className="py-2 print:py-1">1. ค่าแรงทำงานปกติ</td>
+              <td className="py-2 text-right tabular-nums print:py-1">{formatMoney(totals.workedDays)} วัน</td>
+              <td className="py-2 text-right tabular-nums print:py-1">{formatMoney(emp.basePay)}</td>
+              <td className="py-2 text-right tabular-nums print:py-1">{formatMoney(totals.regularWage)}</td>
             </tr>
             <tr className="border-b border-border">
-              <td className="py-2">2. ค่าล่วงเวลา (OT)</td>
-              <td className="py-2 text-right tabular-nums">{formatMoney(totals.otHours)} ชม.</td>
-              <td className="py-2 text-right tabular-nums">{formatMoney(meta.otRate)}</td>
-              <td className="py-2 text-right tabular-nums">{formatMoney(totals.otAmount)}</td>
+              <td className="py-2 print:py-1">2. ค่าล่วงเวลา (OT)</td>
+              <td className="py-2 text-right tabular-nums print:py-1">{formatMoney(totals.otHours)} ชม.</td>
+              <td className="py-2 text-right tabular-nums print:py-1">{formatMoney(meta.otRate)}</td>
+              <td className="py-2 text-right tabular-nums print:py-1">{formatMoney(totals.otAmount)}</td>
             </tr>
             <tr className="border-b border-border">
-              <td className="py-2">3. ค่าคนนอนเฝ้าท่า</td>
-              <td className="py-2 text-right tabular-nums">{formatMoney(totals.nightCount)} คืน</td>
-              <td className="py-2 text-right tabular-nums">{formatMoney(meta.nightRate)}</td>
-              <td className="py-2 text-right tabular-nums">{formatMoney(totals.nightAmount)}</td>
+              <td className="py-2 print:py-1">3. ค่าคนนอนเฝ้าท่า</td>
+              <td className="py-2 text-right tabular-nums print:py-1">{formatMoney(totals.nightCount)} คืน</td>
+              <td className="py-2 text-right tabular-nums print:py-1">{formatMoney(meta.nightRate)}</td>
+              <td className="py-2 text-right tabular-nums print:py-1">{formatMoney(totals.nightAmount)}</td>
             </tr>
             <tr className="border-b border-border">
-              <td className="py-2">4. เงินพิเศษ / เบี้ยขยัน</td>
-              <td className="py-2 text-right">—</td>
-              <td className="py-2 text-right">—</td>
-              <td className="py-2 text-right tabular-nums">{formatMoney(totals.specialAmount)}</td>
+              <td className="py-2 print:py-1">4. เงินพิเศษ / เบี้ยขยัน</td>
+              <td className="py-2 text-right print:py-1">—</td>
+              <td className="py-2 text-right print:py-1">—</td>
+              <td className="py-2 text-right tabular-nums print:py-1">{formatMoney(totals.specialAmount)}</td>
             </tr>
             <tr className="bg-slate-50 font-semibold">
-              <td className="py-2.5 pl-2" colSpan={3}>รวมเงินได้ทั้งสิ้น (Total Earnings)</td>
-              <td className="py-2.5 pr-2 text-right tabular-nums">{formatMoney(totals.totalEarnings)}</td>
+              <td className="py-2.5 pl-2 print:py-1.5" colSpan={3}>รวมเงินได้ทั้งสิ้น (Total Earnings)</td>
+              <td className="py-2.5 pr-2 text-right tabular-nums print:py-1.5">{formatMoney(totals.totalEarnings)}</td>
             </tr>
           </tbody>
         </table>
       </div>
 
-      <div className="mt-5 grid grid-cols-2 gap-3 rounded-md border border-border p-3 text-xs sm:grid-cols-4">
+      <div className="mt-5 grid grid-cols-2 gap-3 rounded-md border border-border p-3 text-xs sm:grid-cols-4 print:mt-2.5 print:grid-cols-4 print:gap-2 print:p-2 print:text-[11px]">
         <div>
           <p className="text-muted">วันทำงานจริง</p>
           <p className="mt-0.5 font-semibold tabular-nums">{formatMoney(totals.workedDays)} วัน</p>
@@ -227,46 +236,40 @@ function DailySlipSheet({
         </div>
       </div>
 
-      <div className="mt-5">
-        <h4 className="text-xs font-semibold uppercase tracking-wide text-muted">รายการหัก (Deductions)</h4>
-        <table className="mt-2 w-full text-sm">
+      <div className="mt-5 print:mt-3">
+        <h4 className="text-xs font-semibold uppercase tracking-wide text-muted print:text-[10px]">
+          รายการหัก (Deductions)
+        </h4>
+        <table className="mt-2 w-full text-sm print:mt-1 print:text-xs">
           <tbody>
             <tr className="border-b border-border">
-              <td className="py-2">1. หักเงินเบิกล่วงหน้า / เงินยืม</td>
-              <td className="py-2 text-right tabular-nums">{formatMoney(totals.advanceAmount)}</td>
+              <td className="py-2 print:py-1">1. หักเงินเบิกล่วงหน้า / เงินยืม</td>
+              <td className="py-2 text-right tabular-nums print:py-1">{formatMoney(totals.advanceAmount)}</td>
             </tr>
             <tr className="border-t-2 border-slate-900 bg-sky-50/70 font-semibold">
-              <td className="py-3 pl-2 text-base">รวมเงินสุทธิที่ได้รับ (Net Pay)</td>
-              <td className="py-3 pr-2 text-right text-xl tabular-nums">
+              <td className="py-3 pl-2 text-base print:py-2 print:text-sm">รวมเงินสุทธิที่ได้รับ (Net Pay)</td>
+              <td className="py-3 pr-2 text-right text-xl tabular-nums print:py-2 print:text-base">
                 {formatMoney(totals.netPay)} บาท
               </td>
             </tr>
           </tbody>
         </table>
-        <p className="mt-2 text-sm text-muted">
+        <p className="mt-2 text-sm text-muted print:mt-1.5 print:text-xs">
           จำนวนเงินตัวอักษร: <span className="font-medium text-ink">({bahtText(totals.netPay)})</span>
         </p>
-        <div className="mt-2 flex flex-wrap justify-between gap-2 text-xs text-muted">
-          <span>
-            สถานะการจ่ายเงิน:{' '}
-            <strong className={paid ? 'text-emerald-700' : 'text-amber-700'}>
-              {paid ? 'รับเงินเรียบร้อยแล้ว' : 'รอการจ่ายเงิน'}
-            </strong>
-          </span>
-          {meta.note ? <span>หมายเหตุ: {meta.note}</span> : null}
-        </div>
+        {meta.note ? <p className="mt-1 text-xs text-muted print:text-[11px]">หมายเหตุ: {meta.note}</p> : null}
       </div>
 
-      <div className="mt-14 grid grid-cols-2 gap-8 text-center text-xs text-muted print:mt-8">
+      <div className="mt-14 grid grid-cols-2 gap-8 text-center text-xs text-muted print:mt-6 print:gap-4 print:text-[11px]">
         <div>
-          <div className="mx-auto mb-2 h-10 w-44 border-b border-border" />
+          <div className="mx-auto mb-2 h-10 w-44 border-b border-border print:mb-1.5 print:h-7 print:w-36" />
           <p>ผู้จ่ายเงิน / ผู้มีอำนาจอนุมัติ</p>
-          <p className="mt-1">{signDateLabel}</p>
+          <p className="mt-1 print:mt-0.5">{signDateLabel}</p>
         </div>
         <div>
-          <div className="mx-auto mb-2 h-10 w-44 border-b border-border" />
+          <div className="mx-auto mb-2 h-10 w-44 border-b border-border print:mb-1.5 print:h-7 print:w-36" />
           <p>ผู้รับเงิน ({emp.name})</p>
-          <p className="mt-1">{signDateLabel}</p>
+          <p className="mt-1 print:mt-0.5">{signDateLabel}</p>
         </div>
       </div>
     </div>
@@ -288,118 +291,128 @@ function MonthlySlipSheet({
 
   return (
     <div
-      className={`payslip-sheet mx-auto max-w-[760px] rounded-lg border border-border bg-white p-6 text-ink shadow-sm sm:p-8 print:max-w-none print:border-0 print:p-4 print:shadow-none ${
+      className={`payslip-sheet mx-auto max-w-[560px] rounded-lg border border-border bg-white p-6 text-ink shadow-sm sm:p-7 print:max-w-none print:border-0 print:p-0 print:shadow-none ${
         pageBreakBefore ? 'report-page-break' : ''
       }`}
     >
-      <header className="border-b-2 border-slate-900 pb-4 text-center">
-        <p className="text-xs font-medium uppercase tracking-widest text-muted">GoldenMole · FlowAccount</p>
-        <h3 className="mt-1 text-xl font-semibold">ใบแจ้งเงินเดือนและค่าตอบแทนพนักงานประจำ (MONTHLY PAY SLIP)</h3>
-        <p className="mt-1 text-sm text-muted">{periodLabel} · แผนกบริหารและสำนักงาน</p>
+      <header className="border-b-2 border-slate-900 pb-4 text-center print:pb-2">
+        <p className="text-xs font-medium uppercase tracking-widest text-muted print:text-[10px]">
+          GoldenMole · FlowAccount
+        </p>
+        <h3 className="mt-1 text-xl font-semibold print:mt-0.5 print:text-base">
+          ใบแจ้งเงินเดือนและค่าตอบแทนพนักงานประจำ (MONTHLY PAY SLIP)
+        </h3>
+        <p className="mt-1 text-sm text-muted print:mt-0.5 print:text-xs">
+          {periodLabel} · แผนกบริหารและสำนักงาน
+        </p>
       </header>
 
-      <dl className="mt-5 grid grid-cols-2 gap-x-6 gap-y-2.5 rounded-md bg-slate-50 p-4 text-sm">
+      <dl className="mt-5 grid grid-cols-2 gap-x-6 gap-y-2.5 rounded-md bg-slate-50 p-4 text-sm print:mt-2.5 print:grid-cols-3 print:gap-x-3 print:gap-y-1.5 print:p-2.5 print:text-xs">
         <div>
-          <dt className="text-xs text-muted">รายชื่อพนักงาน</dt>
+          <dt className="text-xs text-muted print:text-[10px]">รายชื่อพนักงาน</dt>
           <dd className="font-semibold text-ink">{emp.name}</dd>
         </div>
         <div>
-          <dt className="text-xs text-muted">รหัส / ลำดับ</dt>
+          <dt className="text-xs text-muted print:text-[10px]">รหัส / ลำดับ</dt>
           <dd className="tabular-nums">{empIndex}</dd>
         </div>
         <div>
-          <dt className="text-xs text-muted">ตำแหน่ง / แผนก</dt>
+          <dt className="text-xs text-muted print:text-[10px]">ตำแหน่ง / แผนก</dt>
           <dd>{meta.position || 'พนักงานประจำ'}</dd>
         </div>
         <div>
-          <dt className="text-xs text-muted">งวดประจำเดือน</dt>
+          <dt className="text-xs text-muted print:text-[10px]">งวดประจำเดือน</dt>
           <dd>{formatMonthLabel(monthKey)}</dd>
         </div>
         {meta.paidBy ? (
           <div>
-            <dt className="text-xs text-muted">ฝ่ายที่รับผิดชอบจ่าย</dt>
+            <dt className="text-xs text-muted print:text-[10px]">ฝ่ายที่รับผิดชอบจ่าย</dt>
             <dd className="font-medium text-ink">ฝ่าย {LEDGER_PAID_BY_LABEL[meta.paidBy]}</dd>
           </div>
         ) : null}
         {paymentMethod ? (
           <div>
-            <dt className="text-xs text-muted">ช่องทางรับเงิน</dt>
+            <dt className="text-xs text-muted print:text-[10px]">ช่องทางรับเงิน</dt>
             <dd className="font-medium text-ink">{PAYROLL_PAYMENT_METHOD_LABEL[paymentMethod]}</dd>
           </div>
         ) : null}
       </dl>
 
-      <div className="mt-6">
-        <h4 className="text-xs font-semibold uppercase tracking-wide text-muted">รายการได้ (Earnings)</h4>
-        <table className="mt-2 w-full text-sm">
+      <div className="mt-6 print:mt-3">
+        <h4 className="text-xs font-semibold uppercase tracking-wide text-muted print:text-[10px]">
+          รายการได้ (Earnings)
+        </h4>
+        <table className="mt-2 w-full text-sm print:mt-1 print:text-xs">
           <thead>
-            <tr className="border-b border-border text-left text-xs text-muted">
-              <th className="py-2 font-medium">รายการ</th>
-              <th className="py-2 font-medium">ประเภท / รายละเอียด</th>
-              <th className="py-2 text-right font-medium">จำนวนเงิน (บาท)</th>
+            <tr className="border-b border-border text-left text-xs text-muted print:text-[11px]">
+              <th className="py-2 font-medium print:py-1">รายการ</th>
+              <th className="py-2 font-medium print:py-1">ประเภท / รายละเอียด</th>
+              <th className="py-2 text-right font-medium print:py-1">จำนวนเงิน (บาท)</th>
             </tr>
           </thead>
           <tbody>
             <tr className="border-b border-border">
-              <td className="py-2">1. เงินเดือนประจำขั้นพื้นฐาน</td>
-              <td className="py-2 text-muted">รายเดือน</td>
-              <td className="py-2 text-right tabular-nums">{formatMoney(totals.basePay)}</td>
+              <td className="py-2 print:py-1">1. เงินเดือนประจำขั้นพื้นฐาน</td>
+              <td className="py-2 text-muted print:py-1">รายเดือน</td>
+              <td className="py-2 text-right tabular-nums print:py-1">{formatMoney(totals.basePay)}</td>
             </tr>
             <tr className="border-b border-border">
-              <td className="py-2">2. เงินประจำตำแหน่ง / ค่าวิชาชีพ</td>
-              <td className="py-2 text-muted">{meta.position || '—'}</td>
-              <td className="py-2 text-right tabular-nums">{formatMoney(totals.positionAllowance)}</td>
+              <td className="py-2 print:py-1">2. เงินประจำตำแหน่ง / ค่าวิชาชีพ</td>
+              <td className="py-2 text-muted print:py-1">{meta.position || '—'}</td>
+              <td className="py-2 text-right tabular-nums print:py-1">{formatMoney(totals.positionAllowance)}</td>
             </tr>
             <tr className="border-b border-border">
-              <td className="py-2">3. ค่าทำงานล่วงเวลา (OT)</td>
-              <td className="py-2 text-muted">ชั่วโมงพิเศษประจำงวด</td>
-              <td className="py-2 text-right tabular-nums">{formatMoney(totals.otAmount)}</td>
+              <td className="py-2 print:py-1">3. ค่าทำงานล่วงเวลา (OT)</td>
+              <td className="py-2 text-muted print:py-1">ชั่วโมงพิเศษประจำงวด</td>
+              <td className="py-2 text-right tabular-nums print:py-1">{formatMoney(totals.otAmount)}</td>
             </tr>
             <tr className="border-b border-border">
-              <td className="py-2">4. เงินพิเศษ / เงินได้อื่นๆ</td>
-              <td className="py-2 text-muted">เงินพิเศษประจำงวด</td>
-              <td className="py-2 text-right tabular-nums">{formatMoney(totals.otherIncome)}</td>
+              <td className="py-2 print:py-1">4. เงินพิเศษ / เงินได้อื่นๆ</td>
+              <td className="py-2 text-muted print:py-1">เงินพิเศษประจำงวด</td>
+              <td className="py-2 text-right tabular-nums print:py-1">{formatMoney(totals.otherIncome)}</td>
             </tr>
             <tr className="bg-slate-50 font-semibold">
-              <td className="py-2.5 pl-2" colSpan={2}>รวมเงินได้ทั้งสิ้น (Total Earnings)</td>
-              <td className="py-2.5 pr-2 text-right tabular-nums">{formatMoney(totals.totalEarnings)}</td>
+              <td className="py-2.5 pl-2 print:py-1.5" colSpan={2}>รวมเงินได้ทั้งสิ้น (Total Earnings)</td>
+              <td className="py-2.5 pr-2 text-right tabular-nums print:py-1.5">{formatMoney(totals.totalEarnings)}</td>
             </tr>
           </tbody>
         </table>
       </div>
 
-      <div className="mt-5">
-        <h4 className="text-xs font-semibold uppercase tracking-wide text-muted">รายการหัก (Deductions)</h4>
-        <table className="mt-2 w-full text-sm">
+      <div className="mt-5 print:mt-3">
+        <h4 className="text-xs font-semibold uppercase tracking-wide text-muted print:text-[10px]">
+          รายการหัก (Deductions)
+        </h4>
+        <table className="mt-2 w-full text-sm print:mt-1 print:text-xs">
           <tbody>
             <tr className="border-b border-border">
-              <td className="py-2">1. หักเงินเบิกล่วงหน้า / เงินยืม</td>
-              <td className="py-2 text-right tabular-nums">{formatMoney(totals.advanceAmount)}</td>
+              <td className="py-2 print:py-1">1. หักเงินเบิกล่วงหน้า / เงินยืม</td>
+              <td className="py-2 text-right tabular-nums print:py-1">{formatMoney(totals.advanceAmount)}</td>
             </tr>
             <tr className="border-t-2 border-slate-900 bg-sky-50/70 font-semibold">
-              <td className="py-3 pl-2 text-base">รวมเงินสุทธิที่ได้รับ (Net Pay)</td>
-              <td className="py-3 pr-2 text-right text-xl tabular-nums">
+              <td className="py-3 pl-2 text-base print:py-2 print:text-sm">รวมเงินสุทธิที่ได้รับ (Net Pay)</td>
+              <td className="py-3 pr-2 text-right text-xl tabular-nums print:py-2 print:text-base">
                 {formatMoney(totals.netPay)} บาท
               </td>
             </tr>
           </tbody>
         </table>
-        <p className="mt-2 text-sm text-muted">
+        <p className="mt-2 text-sm text-muted print:mt-1.5 print:text-xs">
           จำนวนเงินตัวอักษร: <span className="font-medium text-ink">({bahtText(totals.netPay)})</span>
         </p>
-        {meta.note ? <p className="mt-1 text-xs text-muted">หมายเหตุ: {meta.note}</p> : null}
+        {meta.note ? <p className="mt-1 text-xs text-muted print:text-[11px]">หมายเหตุ: {meta.note}</p> : null}
       </div>
 
-      <div className="mt-14 grid grid-cols-2 gap-8 text-center text-xs text-muted print:mt-8">
+      <div className="mt-14 grid grid-cols-2 gap-8 text-center text-xs text-muted print:mt-6 print:gap-4 print:text-[11px]">
         <div>
-          <div className="mx-auto mb-2 h-10 w-44 border-b border-border" />
+          <div className="mx-auto mb-2 h-10 w-44 border-b border-border print:mb-1.5 print:h-7 print:w-36" />
           <p>ผู้จ่ายเงิน / ผู้มีอำนาจอนุมัติ</p>
-          <p className="mt-1">{signDateLabel}</p>
+          <p className="mt-1 print:mt-0.5">{signDateLabel}</p>
         </div>
         <div>
-          <div className="mx-auto mb-2 h-10 w-44 border-b border-border" />
+          <div className="mx-auto mb-2 h-10 w-44 border-b border-border print:mb-1.5 print:h-7 print:w-36" />
           <p>ผู้รับเงิน / พนักงาน ({emp.name})</p>
-          <p className="mt-1">{signDateLabel}</p>
+          <p className="mt-1 print:mt-0.5">{signDateLabel}</p>
         </div>
       </div>
     </div>
@@ -722,6 +735,7 @@ export default function LivePayslipPanel({
 
   return (
     <div className="space-y-4">
+      <PayslipPrintPageStyle />
       <Card className="space-y-4 p-4 print:hidden">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap gap-2" role="tablist" aria-label="ประเภทสลิป">
@@ -745,6 +759,9 @@ export default function LivePayslipPanel({
             </Button>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <span className="rounded-full border border-sky-200 bg-sky-50 px-2.5 py-1 text-xs font-medium text-sky-800">
+              ขนาดพิมพ์: กระดาษ A5
+            </span>
             <Button
               type="button"
               variant="secondary"
@@ -833,7 +850,7 @@ export default function LivePayslipPanel({
           {viewAll && printableCount > 0 ? (
             <div className="flex items-center gap-2">
               <span className="font-medium text-sky-800">
-                กำลังแสดงสลิปทั้งหมด {printableCount} คน (1 คนต่อ 1 หน้า A4)
+                กำลังแสดงสลิปทั้งหมด {printableCount} คน (1 คนต่อ 1 หน้า A5)
               </span>
               <button
                 type="button"

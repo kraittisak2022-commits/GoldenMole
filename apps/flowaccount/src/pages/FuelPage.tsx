@@ -1,5 +1,6 @@
-import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { ExternalLink, RefreshCw } from 'lucide-react';
 import { useAuth } from '../auth/AuthProvider';
 import FuelSalesOutSection from '../components/FuelSalesOutSection';
 import {
@@ -7,7 +8,12 @@ import {
   listFuelSaleOverrides,
   saveFuelSaleOverride,
 } from '../data/fuelSaleOverrides';
-import { listGoldenMoleFuelRecords } from '../data/goldenMoleFuel';
+import {
+  canSyncGoldenMoleFuelPurchasesMonth,
+  isGoldenMoleFuelSalesMonth,
+  listGoldenMoleFuelRecords,
+  syncGoldenMoleFuelPurchasesMonth,
+} from '../data/goldenMoleFuel';
 import { deleteLedgerEntry, listLedgerEntries, saveLedgerEntry } from '../data/ledger';
 import {
   detachOrDeleteLinkedReimbursement,
@@ -25,6 +31,8 @@ import { applyPayerToSourceId, parseManualPayerFromSourceId } from '../lib/ledge
 import {
   buildFuelPurchasePriceTimeline,
   GOLDENMOLE_FUEL_SALES_MONTH_KEY,
+  GOLDENMOLE_FUEL_SYNC_MIN_MONTH_KEY,
+  isGoldenMoleFuelLedgerId,
   resolveFuelSales,
   summarizeFuelSales,
   type FuelSaleOverride,
@@ -67,16 +75,23 @@ function round2(n: number): number {
 export default function FuelPage() {
   const { user } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
+  const urlMonth = searchParams.get('month') || '';
+
   const [entries, setEntries] = useState<FaLedgerEntry[]>([]);
   const [gmRecords, setGmRecords] = useState<GoldenMoleFuelRecord[]>([]);
   const [saleOverrides, setSaleOverrides] = useState<Record<string, FuelSaleOverride>>({});
-  const [monthKey, setMonthKey] = useState(() => currentMonthKey());
+  const [monthKey, setMonthKey] = useState(() => (isMonthKey(urlMonth) ? urlMonth : currentMonthKey()));
+  const [monthResolved, setMonthResolved] = useState(isMonthKey(urlMonth));
   const [loading, setLoading] = useState(true);
   const [gmLoading, setGmLoading] = useState(true);
+  const [syncingGm, setSyncingGm] = useState(false);
+  const [syncMessage, setSyncMessage] = useState('');
+  const [syncWarning, setSyncWarning] = useState('');
   const [error, setError] = useState('');
   const [gmError, setGmError] = useState('');
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<FaLedgerEntry | null>(null);
+  const autoSyncedMonthsRef = useRef<Set<string>>(new Set());
 
   const [date, setDate] = useState(() => defaultDateForMonth(currentMonthKey()));
   const [vendor, setVendor] = useState('');
@@ -84,15 +99,38 @@ export default function FuelPage() {
   const [liters, setLiters] = useState<number | ''>('');
   const [amount, setAmount] = useState<number | ''>('');
 
-  const reload = useCallback(async () => {
-    setLoading(true);
-    setGmLoading(true);
+  const reload = useCallback(async (opts?: { silent?: boolean; skipAutoSync?: boolean }) => {
+    if (!opts?.silent) {
+      setLoading(true);
+      setGmLoading(true);
+    }
     setError('');
     setGmError('');
 
+    const candidateMonth = monthResolved ? monthKey : currentMonthKey();
+    if (
+      !opts?.skipAutoSync &&
+      canSyncGoldenMoleFuelPurchasesMonth(candidateMonth) &&
+      !autoSyncedMonthsRef.current.has(candidateMonth)
+    ) {
+      autoSyncedMonthsRef.current.add(candidateMonth);
+      try {
+        await syncGoldenMoleFuelPurchasesMonth(candidateMonth, { mode: 'auto' });
+        setSyncWarning('');
+      } catch (syncErr) {
+        setSyncWarning(
+          syncErr instanceof Error
+            ? syncErr.message
+            : 'ดึงข้อมูลรับน้ำมันจากเว็บหลักไม่สำเร็จ',
+        );
+      }
+    }
+
     const [ledgerRes, gmRes, overridesRes] = await Promise.allSettled([
       listLedgerEntries(),
-      listGoldenMoleFuelRecords(GOLDENMOLE_FUEL_SALES_MONTH_KEY),
+      isGoldenMoleFuelSalesMonth(candidateMonth)
+        ? listGoldenMoleFuelRecords(candidateMonth)
+        : Promise.resolve([] as GoldenMoleFuelRecord[]),
       listFuelSaleOverrides(),
     ]);
 
@@ -107,7 +145,6 @@ export default function FuelPage() {
           : 'โหลดรายการซื้อน้ำมันไม่สำเร็จ',
       );
     }
-    setLoading(false);
 
     let gmList: GoldenMoleFuelRecord[] = [];
     if (gmRes.status === 'fulfilled') {
@@ -120,27 +157,69 @@ export default function FuelPage() {
           : 'เชื่อมต่อฐานข้อมูลเว็บหลักไม่สำเร็จ',
       );
     }
-    setGmLoading(false);
 
     if (overridesRes.status === 'fulfilled') {
       setSaleOverrides(overridesRes.value);
     }
 
-    const urlMonth = searchParams.get('month') || '';
-    const dates = [...fuelOnly.map((e) => e.date), ...gmList.map((r) => r.date)];
-    setMonthKey((prev) => {
-      if (isMonthKey(urlMonth)) return urlMonth;
-      if (dates.some((d) => d.startsWith(prev))) return prev;
-      return defaultActiveMonth(dates, currentMonthKey());
-    });
-  }, [searchParams]);
+    const activeMonth = monthResolved
+      ? monthKey
+      : defaultActiveMonth(
+          [...fuelOnly.map((e) => e.date), ...gmList.map((r) => r.date)],
+          currentMonthKey(),
+        );
+    if (!monthResolved) {
+      setMonthKey(activeMonth);
+      setMonthResolved(true);
+    }
+
+    if (activeMonth !== candidateMonth) {
+      if (
+        !opts?.skipAutoSync &&
+        canSyncGoldenMoleFuelPurchasesMonth(activeMonth) &&
+        !autoSyncedMonthsRef.current.has(activeMonth)
+      ) {
+        autoSyncedMonthsRef.current.add(activeMonth);
+        try {
+          await syncGoldenMoleFuelPurchasesMonth(activeMonth, { mode: 'auto' });
+          setSyncWarning('');
+          const refreshed = await listLedgerEntries();
+          setEntries(refreshed.filter(isFuelEntry));
+        } catch (syncErr) {
+          setSyncWarning(
+            syncErr instanceof Error
+              ? syncErr.message
+              : 'ดึงข้อมูลรับน้ำมันจากเว็บหลักไม่สำเร็จ',
+          );
+        }
+      }
+      if (isGoldenMoleFuelSalesMonth(activeMonth)) {
+        try {
+          const salesForActive = await listGoldenMoleFuelRecords(activeMonth);
+          setGmRecords(salesForActive);
+          setGmError('');
+        } catch (err) {
+          setGmError(err instanceof Error ? err.message : 'เชื่อมต่อฐานข้อมูลเว็บหลักไม่สำเร็จ');
+        }
+      } else {
+        setGmRecords([]);
+      }
+    }
+
+    setLoading(false);
+    setGmLoading(false);
+  }, [monthKey, monthResolved]);
 
   const reloadGoldenMole = useCallback(async () => {
+    if (!isGoldenMoleFuelSalesMonth(monthKey)) {
+      setGmRecords([]);
+      return;
+    }
     setGmLoading(true);
     setGmError('');
     try {
       const [gmList, overrides] = await Promise.all([
-        listGoldenMoleFuelRecords(GOLDENMOLE_FUEL_SALES_MONTH_KEY),
+        listGoldenMoleFuelRecords(monthKey),
         listFuelSaleOverrides().catch(() => saleOverrides),
       ]);
       setGmRecords(gmList);
@@ -150,7 +229,7 @@ export default function FuelPage() {
     } finally {
       setGmLoading(false);
     }
-  }, [saleOverrides]);
+  }, [monthKey, saleOverrides]);
 
   useEffect(() => {
     void reload();
@@ -159,7 +238,11 @@ export default function FuelPage() {
   const monthOptions = useMemo(
     () =>
       collectMonthKeys(
-        [...entries.map((e) => e.date), `${GOLDENMOLE_FUEL_SALES_MONTH_KEY}-01`],
+        [
+          ...entries.map((e) => e.date),
+          `${GOLDENMOLE_FUEL_SALES_MONTH_KEY}-01`,
+          `${GOLDENMOLE_FUEL_SYNC_MIN_MONTH_KEY}-01`,
+        ],
         currentMonthKey(),
       ),
     [entries],
@@ -167,10 +250,37 @@ export default function FuelPage() {
 
   const onMonthChange = (value: string) => {
     if (!isMonthKey(value)) return;
+    setSyncMessage('');
+    setSyncWarning('');
     setMonthKey(value);
+    setMonthResolved(true);
     const next = new URLSearchParams(searchParams);
     next.set('month', value);
     setSearchParams(next, { replace: true });
+  };
+
+  const handleManualSync = async () => {
+    if (!canSyncGoldenMoleFuelPurchasesMonth(monthKey)) return;
+    setSyncingGm(true);
+    setSyncMessage('');
+    setSyncWarning('');
+    try {
+      const res = await syncGoldenMoleFuelPurchasesMonth(monthKey, { mode: 'force' });
+      await reload({ silent: true, skipAutoSync: true });
+      const unpricedNote =
+        res.stats.unpricedRecords > 0
+          ? ` · รอใส่ยอดเงิน ${res.stats.unpricedRecords} รายการ`
+          : '';
+      setSyncMessage(
+        `ดึงข้อมูลน้ำมันจากเว็บหลักประจำเดือน ${formatMonthLabel(monthKey)} แล้ว · รับเข้าถังหลัก ${res.stats.stockInRecords} รายการ (${formatMoney(res.stats.totalLiters)} ลิตร)${unpricedNote}`,
+      );
+    } catch (err) {
+      setSyncWarning(
+        err instanceof Error ? err.message : 'ดึงข้อมูลรับน้ำมันจากเว็บหลักไม่สำเร็จ',
+      );
+    } finally {
+      setSyncingGm(false);
+    }
   };
 
   const monthEntries = useMemo(
@@ -182,7 +292,7 @@ export default function FuelPage() {
     [entries, monthKey],
   );
 
-  const isSalesMonth = monthKey === GOLDENMOLE_FUEL_SALES_MONTH_KEY;
+  const isSalesMonth = isGoldenMoleFuelSalesMonth(monthKey);
 
   const purchaseTimeline = useMemo(
     () => buildFuelPurchasePriceTimeline(entries),
@@ -191,9 +301,9 @@ export default function FuelPage() {
 
   const monthFuelSales = useMemo(() => {
     if (!isSalesMonth) return [];
-    const octoberRecords = gmRecords.filter((r) => r.date.startsWith(GOLDENMOLE_FUEL_SALES_MONTH_KEY));
-    return resolveFuelSales(octoberRecords, purchaseTimeline, saleOverrides);
-  }, [isSalesMonth, gmRecords, purchaseTimeline, saleOverrides]);
+    const monthRecords = gmRecords.filter((r) => r.date.startsWith(monthKey));
+    return resolveFuelSales(monthRecords, purchaseTimeline, saleOverrides);
+  }, [isSalesMonth, gmRecords, monthKey, purchaseTimeline, saleOverrides]);
 
   const summary = useMemo(() => summarizeFuelEntries(monthEntries), [monthEntries]);
   const salesSummary = useMemo(() => summarizeFuelSales(monthFuelSales), [monthFuelSales]);
@@ -205,7 +315,7 @@ export default function FuelPage() {
       monthEntries.map((entry) => {
         const meta = parseFuelMeta(entry);
         const pricePerLiter =
-          meta.liters != null && meta.liters > 0
+          meta.liters != null && meta.liters > 0 && entry.amount > 0
             ? Math.round((entry.amount / meta.liters) * 100) / 100
             : null;
         return {
@@ -235,7 +345,7 @@ export default function FuelPage() {
     setVendor(row.vendor);
     setFuelType(row.fuelType || 'ดีเซล');
     setLiters(row.liters ?? '');
-    setAmount(row.entry.amount);
+    setAmount(row.entry.amount > 0 ? row.entry.amount : '');
     setOpen(true);
   };
 
@@ -277,6 +387,7 @@ export default function FuelPage() {
         entryType: 'expense',
         quantity: litersNum ?? 1,
         amount: Number(amount),
+        paidBy: editing?.paidBy ?? null,
         source: 'manual',
         sourceId: applyPayerToSourceId(encodeFuelMeta(meta), existingPayer),
         createdBy: user?.username,
@@ -300,7 +411,7 @@ export default function FuelPage() {
       if (isMonthKey(entryMonth) && entryMonth !== monthKey) {
         onMonthChange(entryMonth);
       }
-      await reload();
+      await reload({ silent: true, skipAutoSync: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'บันทึกไม่สำเร็จ');
     }
@@ -313,7 +424,20 @@ export default function FuelPage() {
 
   const columns: Column<FuelRow>[] = [
     { key: 'date', header: 'วันที่', className: 'whitespace-nowrap', render: (r) => r.entry.date },
-    { key: 'vendor', header: 'แหล่งซื้อ / ปั๊มน้ำมัน', render: (r) => <span className="font-medium text-ink">{r.vendor}</span> },
+    {
+      key: 'vendor',
+      header: 'แหล่งซื้อ / ปั๊มน้ำมัน',
+      render: (r) => (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="font-medium text-ink">{r.vendor}</span>
+          {isGoldenMoleFuelLedgerId(r.entry.id) ? (
+            <span className="inline-flex rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 text-[11px] font-medium text-sky-800">
+              จากเว็บหลัก
+            </span>
+          ) : null}
+        </div>
+      ),
+    },
     {
       key: 'type',
       header: 'ประเภทน้ำมัน',
@@ -340,7 +464,14 @@ export default function FuelPage() {
       key: 'amount',
       header: 'รวมเป็นเงิน (บาท)',
       className: 'text-right tabular-nums font-semibold whitespace-nowrap',
-      render: (r) => formatMoney(r.entry.amount),
+      render: (r) =>
+        r.entry.amount > 0 ? (
+          formatMoney(r.entry.amount)
+        ) : (
+          <span className="inline-flex rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-900">
+            รอใส่ยอดเงิน
+          </span>
+        ),
     },
     {
       key: 'actions',
@@ -348,8 +479,12 @@ export default function FuelPage() {
       className: 'w-[1%] whitespace-nowrap',
       render: (r) => (
         <div className="flex justify-end gap-1">
-          <Button variant="ghost" className="min-h-9 px-2" onClick={() => openEdit(r)}>
-            แก้ไข
+          <Button
+            variant="ghost"
+            className={`min-h-9 px-2 ${r.entry.amount <= 0 ? 'font-medium text-accent' : ''}`}
+            onClick={() => openEdit(r)}
+          >
+            {r.entry.amount > 0 ? 'แก้ไข' : 'ใส่ยอดเงิน'}
           </Button>
           <Button
             variant="ghost"
@@ -358,7 +493,7 @@ export default function FuelPage() {
               if (!window.confirm(`ลบรายการ "${r.vendor}" วันที่ ${r.entry.date}?`)) return;
               void detachOrDeleteLinkedReimbursement(r.entry.id)
                 .then(() => deleteLedgerEntry(r.entry.id))
-                .then(reload)
+                .then(() => reload({ silent: true, skipAutoSync: true }))
                 .catch((err) => setError(err instanceof Error ? err.message : 'ลบรายการไม่สำเร็จ'));
             }}
           >
@@ -375,7 +510,7 @@ export default function FuelPage() {
         <div>
           <h2 className="text-2xl font-semibold tracking-tight">รายการซื้อน้ำมัน</h2>
           <p className="mt-1 text-sm text-muted">
-            บันทึกรายการซื้อน้ำมัน (เชื่อมสมุดรายรับ-รายจ่าย) · พร้อมดึงรายการขายน้ำมันออก (นายกเบิก · รถสิบล้อ(นายก)) เดือน{formatMonthLabel(GOLDENMOLE_FUEL_SALES_MONTH_KEY)} จากเว็บหลัก
+            บันทึกรายการซื้อน้ำมัน (เชื่อมสมุดรายรับ-รายจ่าย) · ดึงรายการขายน้ำมันออกตั้งแต่เดือน{formatMonthLabel(GOLDENMOLE_FUEL_SALES_MONTH_KEY)} และดึงรายการรับน้ำมันเข้าถังหลักตั้งแต่เดือน{formatMonthLabel(GOLDENMOLE_FUEL_SYNC_MIN_MONTH_KEY)} จากเว็บหลัก
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -430,6 +565,46 @@ export default function FuelPage() {
           </div>
         </Field>
       </Card>
+
+      {canSyncGoldenMoleFuelPurchasesMonth(monthKey) ? (
+        <Card className="space-y-1.5 border-sky-200/80 bg-sky-50/40 p-3 sm:px-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-slate-700">
+              เชื่อมข้อมูลอัตโนมัติจาก{' '}
+              <a
+                href="https://www.goldenmole.pro/"
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-0.5 font-medium text-accent hover:underline"
+              >
+                goldenmole.pro
+                <ExternalLink size={12} aria-hidden />
+              </a>{' '}
+              ประจำเดือน {formatMonthLabel(monthKey)} · ดึงรายการรับน้ำมันเข้าถังหลัก (กด “ใส่ยอดเงิน” เพื่อกรอกชื่อปั๊มและยอดบิล) และรายการขายน้ำมันออก
+            </p>
+            <Button
+              type="button"
+              variant="secondary"
+              className="min-h-10 text-xs sm:text-sm"
+              disabled={syncingGm || loading}
+              onClick={() => void handleManualSync()}
+            >
+              <RefreshCw size={15} aria-hidden className={syncingGm ? 'animate-spin' : ''} />
+              {syncingGm ? 'กำลังดึงจากเว็บหลัก…' : 'ดึงข้อมูลน้ำมันจากเว็บหลัก'}
+            </Button>
+          </div>
+          {syncMessage ? (
+            <p role="status" className="text-xs font-medium text-accent">
+              {syncMessage}
+            </p>
+          ) : null}
+          {syncWarning ? (
+            <p role="alert" className="text-xs text-amber-800">
+              หมายเหตุการเชื่อมต่อเว็บหลัก: {syncWarning}
+            </p>
+          ) : null}
+        </Card>
+      ) : null}
 
       {isSalesMonth ? (
         <div className="grid gap-4 sm:grid-cols-3">
@@ -544,8 +719,8 @@ export default function FuelPage() {
       ) : (
         <Card className="flex flex-wrap items-center justify-between gap-3 p-4">
           <p className="text-sm text-muted">
-            รายการขายน้ำมันออก (นายกเบิก · รถสิบล้อ(นายก)) จากเว็บหลัก goldenmole.pro แสดงเฉพาะเดือน
-            {formatMonthLabel(GOLDENMOLE_FUEL_SALES_MONTH_KEY)}
+            รายการขายน้ำมันออก (นายกเบิก · รถสิบล้อ(นายก)) จากเว็บหลัก goldenmole.pro แสดงตั้งแต่เดือน
+            {formatMonthLabel(GOLDENMOLE_FUEL_SALES_MONTH_KEY)} เป็นต้นไป
           </p>
           <Button
             type="button"

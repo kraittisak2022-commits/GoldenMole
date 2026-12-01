@@ -83,6 +83,7 @@ describe('LivePayslipPanel signature date and batch printing', () => {
       expect(screen.getAllByText('วันที่ 1 ธันวาคม 69')).toHaveLength(2);
     });
     expect(screen.queryByText('วันที่ ...... / ...... / ............')).not.toBeInTheDocument();
+    expect(screen.queryByText(/สถานะการจ่ายเงิน/)).not.toBeInTheDocument();
   });
 
   it('shows blank dotted signature lines for other periods by default and allows customizing the sign date', async () => {
@@ -215,5 +216,34 @@ describe('LivePayslipPanel signature date and batch printing', () => {
       expect(screen.getByText('ช่องทางรับเงิน')).toBeInTheDocument();
       expect(screen.getByText('เงินสด')).toBeInTheDocument();
     });
+  });
+
+  it('configures @page print size to A5 portrait while mounted and shows A5 page label', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(window, 'print').mockImplementation(() => {});
+
+    const { unmount } = render(
+      <LivePayslipPanel
+        initialMonthKey="2026-11"
+        initialMode="daily"
+        initialHalf="16-end"
+        initialEmployeeId="emp-oct-d02"
+        onError={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('ขนาดพิมพ์: กระดาษ A5')).toBeInTheDocument();
+    });
+
+    const pageStyle = document.querySelector('style[data-payslip-page-size="A5"]');
+    expect(pageStyle).not.toBeNull();
+    expect(pageStyle?.textContent).toContain('size: A5 portrait');
+
+    await user.click(screen.getByRole('button', { name: /พิมพ์ทั้งหมด \(2 คน\)/ }));
+    expect(screen.getByText(/1 คนต่อ 1 หน้า A5/)).toBeInTheDocument();
+
+    unmount();
+    expect(document.querySelector('style[data-payslip-page-size="A5"]')).toBeNull();
   });
 });

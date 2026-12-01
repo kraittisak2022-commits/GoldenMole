@@ -281,19 +281,7 @@ export default function TruckSlipPanel({
             <p className="mt-2 text-sm text-muted">
               จำนวนเงินตัวอักษร: <span className="font-medium text-ink">({bahtText(slip.netPay)})</span>
             </p>
-            <div className="mt-2 flex flex-wrap justify-between gap-2 text-xs text-muted">
-              <span>
-                สถานะการจ่ายเงิน:{' '}
-                <strong className={slip.paid ? 'text-emerald-700' : 'text-amber-700'}>
-                  {slip.netPay <= 0
-                    ? 'ไม่มีรายการค้างจ่าย'
-                    : slip.paid
-                      ? 'จ่ายแล้ว'
-                      : 'รอการจ่ายเงิน'}
-                </strong>
-              </span>
-              <span>หมายเหตุ: {slip.note}</span>
-            </div>
+            {slip.note ? <p className="mt-1 text-xs text-muted">หมายเหตุ: {slip.note}</p> : null}
           </div>
 
           <div className="mt-14 grid grid-cols-2 gap-8 text-center text-xs text-muted">

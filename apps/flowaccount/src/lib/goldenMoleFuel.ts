@@ -1,7 +1,31 @@
-import type { FaLedgerEntry } from '../types';
-import { isFuelEntry, parseFuelMeta } from './fuelMeta';
+import type { FaLedgerEntry, LedgerPaidBy } from '../types';
+import {
+  encodeFuelMeta,
+  formatFuelDescription,
+  FUEL_CATEGORY_ID,
+  isFuelEntry,
+  parseFuelMeta,
+} from './fuelMeta';
+import type { GoldenMoleSyncMode } from './goldenMolePayroll';
+import { isMonthKey } from './ledgerMonth';
+import { applyPayerToSourceId, parseManualPayerFromSourceId } from './ledgerPayer';
 
 export const GOLDENMOLE_FUEL_SALES_MONTH_KEY = '2026-10';
+export const GOLDENMOLE_FUEL_SYNC_MIN_MONTH_KEY = '2026-11';
+export const GM_FUEL_LEDGER_ID_PREFIX = 'led-gm-fuel-';
+export const GM_FUEL_DEFAULT_VENDOR = 'รับเข้าถังหลัก (เว็บหลัก)';
+
+export function isGoldenMoleFuelSalesMonth(monthKey: string): boolean {
+  return isMonthKey(monthKey) && monthKey >= GOLDENMOLE_FUEL_SALES_MONTH_KEY;
+}
+
+export function canSyncGoldenMoleFuelPurchasesMonth(monthKey: string): boolean {
+  return isMonthKey(monthKey) && monthKey >= GOLDENMOLE_FUEL_SYNC_MIN_MONTH_KEY;
+}
+
+export function isGoldenMoleFuelLedgerId(id: string): boolean {
+  return id.startsWith(GM_FUEL_LEDGER_ID_PREFIX);
+}
 
 export type GoldenMoleFuelCategory = 'mayor_withdraw' | 'mayor_truck';
 
@@ -500,5 +524,245 @@ export function summarizeFuelSales(sales: FuelSaleItem[]): FuelSalesSummary {
     mayorTruckCount,
     mayorTruckLiters: round2(mayorTruckLiters),
     mayorTruckAmount: round2(mayorTruckAmount),
+  };
+}
+
+export interface UpsertFuelLedgerPayload {
+  id: string;
+  date: string;
+  description: string;
+  categoryId: string;
+  entryType: 'expense';
+  quantity: number;
+  amount: number;
+  paidBy: LedgerPaidBy | null;
+  source: 'manual';
+  sourceId: string;
+  createdBy: string;
+}
+
+export interface GoldenMoleFuelPurchaseSyncStats {
+  monthKey: string;
+  stockInRecords: number;
+  totalLiters: number;
+  unpricedRecords: number;
+}
+
+export interface GoldenMoleFuelPurchaseSyncPlan {
+  entriesToUpsert: UpsertFuelLedgerPayload[];
+  entryIdsToDelete: string[];
+  stats: GoldenMoleFuelPurchaseSyncStats;
+}
+
+export function isGoldenMoleFuelStockInRow(row: GoldenMoleFuelDbRow): boolean {
+  if (row.category !== 'Fuel' || row.type !== 'Expense') return false;
+  if (String(row.sub_category ?? '').trim() !== FUEL_STOCK_IN_SUB) return false;
+  return rowToLiters(row) > 0;
+}
+
+function resolvePriorFuelPaidBy(
+  existingLedgerEntries: FaLedgerEntry[],
+  monthKey: string,
+): LedgerPaidBy | null {
+  const priorMonths = new Set<string>();
+  for (const entry of existingLedgerEntries) {
+    if (!isFuelEntry(entry) || !entry.paidBy) continue;
+    const m = entry.date.slice(0, 7);
+    if (isMonthKey(m) && m < monthKey) priorMonths.add(m);
+  }
+  const sortedPrior = [...priorMonths].sort((a, b) => b.localeCompare(a));
+  for (const m of sortedPrior) {
+    const assigned = new Set<LedgerPaidBy>();
+    for (const entry of existingLedgerEntries) {
+      if (!isFuelEntry(entry) || !entry.date.startsWith(m) || !entry.paidBy) continue;
+      assigned.add(entry.paidBy);
+    }
+    if (assigned.size === 1) return [...assigned][0];
+  }
+  return null;
+}
+
+/**
+ * Plans idempotent sync of GoldenMole main-tank `StockIn` fuel deliveries into FlowAccount
+ * `fa_ledger_entries` (`cat-fuel`) for months >= 2026-11.
+ * - Never touches months < 2026-11.
+ * - Preserves accountant-edited vendor, amount, paidBy, and payer even in force mode when
+ *   main-web StockIn has amount = 0.
+ * - Avoids duplicating manual fuel bills that already match (date, liters, fuelType).
+ * - Never deletes stale synced entries once a real invoice amount (> 0) has been entered.
+ */
+export function buildGoldenMoleFuelPurchaseSyncPlan(input: {
+  monthKey: string;
+  transactions: GoldenMoleFuelDbRow[];
+  existingLedgerEntries: FaLedgerEntry[];
+  mode?: GoldenMoleSyncMode;
+}): GoldenMoleFuelPurchaseSyncPlan {
+  const { monthKey } = input;
+  const mode: GoldenMoleSyncMode = input.mode || 'auto';
+
+  if (!canSyncGoldenMoleFuelPurchasesMonth(monthKey)) {
+    return {
+      entriesToUpsert: [],
+      entryIdsToDelete: [],
+      stats: {
+        monthKey,
+        stockInRecords: 0,
+        totalLiters: 0,
+        unpricedRecords: 0,
+      },
+    };
+  }
+
+  const stockInRows = input.transactions
+    .filter((row) => isGoldenMoleFuelStockInRow(row) && normalizeDate(row.date).startsWith(monthKey))
+    .sort((a, b) => normalizeDate(a.date).localeCompare(normalizeDate(b.date)) || a.id.localeCompare(b.id));
+
+  const existingById = new Map<string, FaLedgerEntry>();
+  const manualMonthEntries: FaLedgerEntry[] = [];
+  for (const entry of input.existingLedgerEntries) {
+    existingById.set(entry.id, entry);
+    if (
+      isFuelEntry(entry) &&
+      entry.date.startsWith(monthKey) &&
+      !isGoldenMoleFuelLedgerId(entry.id)
+    ) {
+      manualMonthEntries.push(entry);
+    }
+  }
+
+  const defaultPaidBy = resolvePriorFuelPaidBy(input.existingLedgerEntries, monthKey);
+
+  const entriesToUpsert: UpsertFuelLedgerPayload[] = [];
+  const activeSyncedIds = new Set<string>();
+  let totalLiters = 0;
+  let unpricedRecords = 0;
+
+  for (const row of stockInRows) {
+    const date = normalizeDate(row.date);
+    const liters = rowToLiters(row);
+    const fuelTypeLabel = row.fuel_type === 'Benzine' ? 'เบนซิน' : 'ดีเซล';
+    const rawAmount = Number(row.amount) || 0;
+    const rawUnitPrice = Number(row.unit_price) || 0;
+    const gmAmount =
+      rawAmount > 0
+        ? round2(rawAmount)
+        : rawUnitPrice > 0 && liters > 0
+          ? round2(rawUnitPrice * liters)
+          : 0;
+
+    totalLiters += liters;
+    const targetId = `${GM_FUEL_LEDGER_ID_PREFIX}${row.id}`;
+    activeSyncedIds.add(targetId);
+
+    const existing = existingById.get(targetId);
+
+    // Avoid duplicating an existing manual fuel bill with identical date, liters, and fuel type
+    if (!existing) {
+      const duplicateManual = manualMonthEntries.some((m) => {
+        if (m.date !== date) return false;
+        const mMeta = parseFuelMeta(m);
+        if (mMeta.liters == null || Math.abs(mMeta.liters - liters) > 0.01) return false;
+        const mType = classifyLedgerFuelType(mMeta.fuelType, m.description);
+        const rowType = row.fuel_type === 'Benzine' ? 'Benzine' : 'Diesel';
+        return mType === rowType;
+      });
+      if (duplicateManual) {
+        continue;
+      }
+    }
+
+    if (existing) {
+      const existingMeta = parseFuelMeta(existing);
+      const userEditedVendor =
+        Boolean(existingMeta.vendor) && existingMeta.vendor !== GM_FUEL_DEFAULT_VENDOR;
+      const userEditedAmount = Number(existing.amount) > 0;
+      const userEdited = userEditedVendor || userEditedAmount;
+
+      if (mode === 'auto' && userEdited) {
+        if (Number(existing.amount) <= 0) unpricedRecords += 1;
+        continue;
+      }
+
+      const nextVendor = userEditedVendor ? existingMeta.vendor : GM_FUEL_DEFAULT_VENDOR;
+      const nextFuelType = userEdited ? existingMeta.fuelType || fuelTypeLabel : fuelTypeLabel;
+      const nextLiters = userEdited && existingMeta.liters ? existingMeta.liters : liters;
+      const nextAmount =
+        gmAmount > 0 && (mode === 'force' || !userEditedAmount)
+          ? gmAmount
+          : userEditedAmount
+            ? round2(Number(existing.amount))
+            : gmAmount;
+      const nextPaidBy = existing.paidBy ?? defaultPaidBy;
+      const existingPayer = parseManualPayerFromSourceId(existing.sourceId);
+      const meta = { vendor: nextVendor, fuelType: nextFuelType, liters: nextLiters };
+      const nextSourceId = applyPayerToSourceId(encodeFuelMeta(meta), existingPayer) || encodeFuelMeta(meta);
+      const nextDescription = formatFuelDescription(meta);
+
+      if (nextAmount <= 0) unpricedRecords += 1;
+
+      const unchanged =
+        existing.date === date &&
+        existing.description.trim() === nextDescription.trim() &&
+        existing.categoryId === FUEL_CATEGORY_ID &&
+        existing.entryType === 'expense' &&
+        round2(existing.quantity) === round2(nextLiters) &&
+        round2(existing.amount) === round2(nextAmount) &&
+        (existing.paidBy ?? null) === (nextPaidBy ?? null) &&
+        (existing.sourceId || '').trim() === nextSourceId.trim();
+
+      if (!unchanged) {
+        entriesToUpsert.push({
+          id: targetId,
+          date,
+          description: nextDescription,
+          categoryId: FUEL_CATEGORY_ID,
+          entryType: 'expense',
+          quantity: nextLiters,
+          amount: nextAmount,
+          paidBy: nextPaidBy,
+          source: 'manual',
+          sourceId: nextSourceId,
+          createdBy: existing.createdBy || 'goldenmole',
+        });
+      }
+      continue;
+    }
+
+    if (gmAmount <= 0) unpricedRecords += 1;
+    const meta = { vendor: GM_FUEL_DEFAULT_VENDOR, fuelType: fuelTypeLabel, liters };
+    entriesToUpsert.push({
+      id: targetId,
+      date,
+      description: formatFuelDescription(meta),
+      categoryId: FUEL_CATEGORY_ID,
+      entryType: 'expense',
+      quantity: liters,
+      amount: gmAmount,
+      paidBy: defaultPaidBy,
+      source: 'manual',
+      sourceId: encodeFuelMeta(meta),
+      createdBy: 'goldenmole',
+    });
+  }
+
+  // Delete stale unpriced GM fuel entries removed from main web (never delete priced bills!)
+  const entryIdsToDelete: string[] = [];
+  for (const entry of input.existingLedgerEntries) {
+    if (!isGoldenMoleFuelLedgerId(entry.id)) continue;
+    if (!isFuelEntry(entry) || !entry.date.startsWith(monthKey)) continue;
+    if (activeSyncedIds.has(entry.id)) continue;
+    if (Number(entry.amount) > 0) continue;
+    entryIdsToDelete.push(entry.id);
+  }
+
+  return {
+    entriesToUpsert,
+    entryIdsToDelete,
+    stats: {
+      monthKey,
+      stockInRecords: stockInRows.length,
+      totalLiters: round2(totalLiters),
+      unpricedRecords,
+    },
   };
 }

@@ -10,6 +10,7 @@ const listLedgerEntries = vi.fn();
 const saveLedgerEntry = vi.fn();
 const deleteLedgerEntry = vi.fn();
 const listGoldenMoleFuelRecords = vi.fn();
+const syncGoldenMoleFuelPurchasesMonth = vi.fn();
 const listFuelSaleOverrides = vi.fn();
 const saveFuelSaleOverride = vi.fn();
 const deleteFuelSaleOverride = vi.fn();
@@ -29,9 +30,18 @@ vi.mock('../data/ledger', () => ({
   deleteLedgerEntry: (...args: unknown[]) => deleteLedgerEntry(...args),
 }));
 
-vi.mock('../data/goldenMoleFuel', () => ({
-  listGoldenMoleFuelRecords: (...args: unknown[]) => listGoldenMoleFuelRecords(...args),
-}));
+vi.mock('../data/goldenMoleFuel', async () => {
+  const actual = await vi.importActual<typeof import('../lib/goldenMoleFuel')>(
+    '../lib/goldenMoleFuel',
+  );
+  return {
+    canSyncGoldenMoleFuelPurchasesMonth: actual.canSyncGoldenMoleFuelPurchasesMonth,
+    isGoldenMoleFuelSalesMonth: actual.isGoldenMoleFuelSalesMonth,
+    listGoldenMoleFuelRecords: (...args: unknown[]) => listGoldenMoleFuelRecords(...args),
+    syncGoldenMoleFuelPurchasesMonth: (...args: unknown[]) =>
+      syncGoldenMoleFuelPurchasesMonth(...args),
+  };
+});
 
 vi.mock('../data/fuelSaleOverrides', () => ({
   listFuelSaleOverrides: (...args: unknown[]) => listFuelSaleOverrides(...args),
@@ -111,6 +121,18 @@ describe('FuelPage October fuel sales out (no main tank)', () => {
 
     listLedgerEntries.mockImplementation(async () => ledgerDb);
     listGoldenMoleFuelRecords.mockImplementation(async () => gmDb);
+    syncGoldenMoleFuelPurchasesMonth.mockReset();
+    syncGoldenMoleFuelPurchasesMonth.mockResolvedValue({
+      synced: true,
+      stats: {
+        monthKey: '2026-11',
+        stockInRecords: 2,
+        totalLiters: 16600,
+        unpricedRecords: 2,
+      },
+      upsertedCount: 2,
+      deletedCount: 0,
+    });
     listFuelSaleOverrides.mockImplementation(async () => ({ ...overridesDb }));
     saveFuelSaleOverride.mockImplementation(
       async (input: { txId: string; pricePerLiter: number | null; amount: number | null }) => {
@@ -228,5 +250,68 @@ describe('FuelPage October fuel sales out (no main tank)', () => {
       expect(screen.getByText('คลังน้ำมันลำปาง')).toBeInTheDocument();
       expect(screen.getByRole('alert')).toHaveTextContent('network timeout');
     });
+  });
+
+  it('auto-syncs November StockIn purchases, displays unpriced badge + sales out, and supports manual force sync', async () => {
+    ledgerDb.push({
+      id: 'led-gm-fuel-nov-1',
+      date: '2026-11-12',
+      description: 'รับเข้าถังหลัก (เว็บหลัก) (ดีเซล)',
+      categoryId: 'cat-fuel',
+      entryType: 'expense',
+      quantity: 8600,
+      amount: 0,
+      paidBy: 'AB',
+      source: 'manual',
+      sourceId: 'fuel:{"vendor":"รับเข้าถังหลัก (เว็บหลัก)","fuelType":"ดีเซล","liters":8600}',
+      createdBy: 'goldenmole',
+    });
+
+    listGoldenMoleFuelRecords.mockImplementation(async (mKey?: string) => {
+      if (mKey === '2026-11') {
+        return [
+          {
+            id: 'gm-mayor-nov-1',
+            date: '2026-11-01',
+            time: '10:00',
+            category: 'mayor_withdraw',
+            fuelType: 'Diesel',
+            fuelTypeLabel: 'ดีเซล',
+            subjectLabel: 'นายกเบิก',
+            liters: 1200,
+            amount: 0,
+            unitPrice: null,
+            description: 'เบิกน้ำมัน: นายกเบิก 1200 ลิตร (ดีเซล · ถังหลัก)',
+          },
+        ];
+      }
+      return gmDb;
+    });
+
+    const user = userEvent.setup();
+    renderFuelPage('/fuel?month=2026-11');
+
+    const syncBtn = await screen.findByRole('button', { name: 'ดึงข้อมูลน้ำมันจากเว็บหลัก' });
+    await waitFor(() => {
+      expect(syncGoldenMoleFuelPurchasesMonth).toHaveBeenCalledWith('2026-11', { mode: 'auto' });
+      expect(listGoldenMoleFuelRecords).toHaveBeenCalledWith('2026-11');
+    });
+
+    // Shows synced unpriced purchase row + November sales-out row
+    expect(screen.getByText('รับเข้าถังหลัก (เว็บหลัก)')).toBeInTheDocument();
+    expect(screen.getByText('รอใส่ยอดเงิน')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'ใส่ยอดเงิน' })).toBeInTheDocument();
+    expect(
+      screen.getByText('เบิกน้ำมัน: นายกเบิก 1200 ลิตร (ดีเซล · ถังหลัก)'),
+    ).toBeInTheDocument();
+
+    // Clicking manual sync triggers force mode and displays status message
+    await user.click(syncBtn);
+    await waitFor(() => {
+      expect(syncGoldenMoleFuelPurchasesMonth).toHaveBeenCalledWith('2026-11', { mode: 'force' });
+    });
+    expect(
+      await screen.findByText(/ดึงข้อมูลน้ำมันจากเว็บหลักประจำเดือน พฤศจิกายน 2569 แล้ว/),
+    ).toBeInTheDocument();
   });
 });
