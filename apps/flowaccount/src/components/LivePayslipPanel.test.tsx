@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { serializeDailyPeriodMeta } from '../lib/payrollMeta';
+import { serializeDailyPeriodMeta, serializeMonthlyPeriodMeta } from '../lib/payrollMeta';
 import type { FaEmployee, FaSalaryAdvance, FaWorkLog, FaWorkPeriodSummary } from '../types';
 import LivePayslipPanel from './LivePayslipPanel';
 
@@ -245,5 +245,63 @@ describe('LivePayslipPanel signature date and batch printing', () => {
 
     unmount();
     expect(document.querySelector('style[data-payslip-page-size="A5"]')).toBeNull();
+  });
+
+  it('omits รหัส / ลำดับ and ฝ่ายที่รับผิดชอบจ่าย from monthly payslips (and รหัส / ลำดับ from daily payslips)', async () => {
+    listWorkPeriodSummariesByMonth.mockResolvedValue([
+      {
+        id: 'wps-m1',
+        periodKey: '2026-11:monthly',
+        employeeId: 'emp-m01',
+        paid: false,
+        specialAmount: 0,
+        advanceAmount: 0,
+        notes: serializeMonthlyPeriodMeta({
+          position: 'บริหาร',
+          positionAllowance: 0,
+          otAmount: 0,
+          otherIncome: 0,
+          paidBy: 'AB',
+          paymentMethod: 'transfer',
+          note: '',
+        }),
+      },
+    ]);
+
+    const { unmount } = render(
+      <LivePayslipPanel
+        initialMonthKey="2026-11"
+        initialMode="monthly"
+        initialHalf="16-end"
+        initialEmployeeId="emp-m01"
+        onError={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('รายชื่อพนักงาน')).toBeInTheDocument();
+      expect(screen.getAllByText('บริหาร').length).toBeGreaterThan(0);
+      expect(screen.getByText('เงินโอน')).toBeInTheDocument();
+    });
+    expect(screen.queryByText('รหัส / ลำดับ')).not.toBeInTheDocument();
+    expect(screen.queryByText('ฝ่ายที่รับผิดชอบจ่าย')).not.toBeInTheDocument();
+    expect(screen.queryByText(/ฝ่าย A และ B/)).not.toBeInTheDocument();
+
+    unmount();
+
+    render(
+      <LivePayslipPanel
+        initialMonthKey="2026-11"
+        initialMode="daily"
+        initialHalf="16-end"
+        initialEmployeeId="emp-oct-d02"
+        onError={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('รายชื่อคนงาน')).toBeInTheDocument();
+    });
+    expect(screen.queryByText('รหัส / ลำดับ')).not.toBeInTheDocument();
   });
 });

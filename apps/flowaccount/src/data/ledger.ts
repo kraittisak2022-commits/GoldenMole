@@ -92,6 +92,19 @@ export async function updateLedgerEntrySourceId(
   if (error) throw new Error(error.message);
 }
 
+export async function updateLedgerEntryCategory(
+  id: string,
+  categoryId: string,
+): Promise<void> {
+  const trimmed = categoryId.trim();
+  if (!trimmed) throw new Error('กรุณาเลือกหมวดหมู่');
+  const { error } = await supabase
+    .from('fa_ledger_entries')
+    .update({ category_id: trimmed })
+    .eq('id', id);
+  if (error) throw new Error(error.message);
+}
+
 export async function getLedgerById(id: string): Promise<FaLedgerEntry | null> {
   const { data, error } = await supabase.from('fa_ledger_entries').select('*').eq('id', id).maybeSingle();
   if (error) throw new Error(error.message);

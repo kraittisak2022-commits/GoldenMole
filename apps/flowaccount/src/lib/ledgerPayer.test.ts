@@ -3,7 +3,10 @@ import type { FaLedgerEntry, FaReimbPayer, FaReimbursement } from '../types';
 import { encodeFuelMeta, parseFuelMeta } from './fuelMeta';
 import {
   applyPayerToSourceId,
+  formatLedgerEntryDescription,
   getPayerFilterKey,
+  isAccruedPayerName,
+  isExcludedUnpaidAdvance,
   isUnpaidPayerAdvance,
   parseManualPayerFromSourceId,
   resolveLedgerEntryPayer,
@@ -152,10 +155,17 @@ describe('ledgerPayer', () => {
     expect(resolveLedgerEntryPayer(payrollEntry)).toBeNull();
   });
 
-  it('identifies unpaid payer advances vs repaid reimbursements and computes account balance excluding only unpaid advances', () => {
+  it('identifies unpaid payer advances vs repaid reimbursements and includes ก้อปปี้ & พี่กั้ง in account expense even before repayment', () => {
+    expect(isAccruedPayerName('ก้อปปี้')).toBe(true);
+    expect(isAccruedPayerName('กอปปี้')).toBe(true);
+    expect(isAccruedPayerName('พี่กั้ง')).toBe(true);
+    expect(isAccruedPayerName('พี่เก๋')).toBe(false);
+    expect(isAccruedPayerName('ตาเปลี่ยน')).toBe(false);
+
     const payersById = new Map<string, FaReimbPayer>([
       ['payer-1', { id: 'payer-1', name: 'ก้อปปี้', shareToken: 't1', inactive: false }],
       ['payer-2', { id: 'payer-2', name: 'พี่เก๋', shareToken: 't2', inactive: false }],
+      ['payer-3', { id: 'payer-3', name: 'พี่กั้ง', shareToken: 't3', inactive: false }],
     ]);
 
     const repaidClaim: FaReimbursement = {
@@ -269,7 +279,7 @@ describe('ledgerPayer', () => {
       {
         id: 'led-legacy-unpaid',
         date: '2026-10-08',
-        description: 'ค่าอะไหล่ (ยังไม่ซิงค์เบิก)',
+        description: 'ค่าอะไหล่ (ก้อปปี้ รอจ่ายคืน)',
         categoryId: 'cat-parts',
         entryType: 'expense',
         quantity: 1,
@@ -277,27 +287,43 @@ describe('ledgerPayer', () => {
         source: 'manual',
         sourceId: applyPayerToSourceId(null, { payerId: 'payer-1', payerName: 'ก้อปปี้' }),
       },
+      {
+        id: 'led-pkang-unpaid',
+        date: '2026-10-09',
+        description: 'ค่าน้ำมันคลังลำปาง (พี่กั้ง รอจ่ายคืน)',
+        categoryId: 'cat-fuel',
+        entryType: 'expense',
+        quantity: 1,
+        amount: 2000,
+        source: 'manual',
+        sourceId: applyPayerToSourceId(null, { payerId: 'payer-3', payerName: 'พี่กั้ง' }),
+      },
     ];
 
     expect(isUnpaidPayerAdvance(entries[0], ctx)).toBe(false); // income
     expect(isUnpaidPayerAdvance(entries[1], ctx)).toBe(false); // company paid
     expect(isUnpaidPayerAdvance(entries[2], ctx)).toBe(false); // reimbursement repaid
-    expect(isUnpaidPayerAdvance(entries[3], ctx)).toBe(true); // manual payer unpaid
+    expect(isUnpaidPayerAdvance(entries[3], ctx)).toBe(true); // manual payer พี่เก๋ unpaid
     expect(isUnpaidPayerAdvance(entries[4], ctx)).toBe(false); // manual payer repaid via cash
-    expect(isUnpaidPayerAdvance(entries[5], ctx)).toBe(true); // manual payer without claim row
+    expect(isUnpaidPayerAdvance(entries[5], ctx)).toBe(true); // ก้อปปี้ still unpaid
+    expect(isUnpaidPayerAdvance(entries[6], ctx)).toBe(true); // พี่กั้ง still unpaid
 
-    // All-category account balance mode excludes only the 2 unpaid advances (800 + 300 = 1,100)
+    // Only พี่เก๋ is excluded; ก้อปปี้ & พี่กั้ง are counted in expenses immediately before repayment
+    expect(isExcludedUnpaidAdvance(entries[3], ctx)).toBe(true);
+    expect(isExcludedUnpaidAdvance(entries[5], ctx)).toBe(false);
+    expect(isExcludedUnpaidAdvance(entries[6], ctx)).toBe(false);
+
     const balance = summarizeLedgerBalance({
       entries,
       excludeUnpaidAdvances: true,
       payerContext: ctx,
     });
     expect(balance).toEqual({
-      count: 6,
+      count: 7,
       income: 10000,
-      expense: 2250, // 1200 + 450 + 600
-      excludedAdvanceCount: 2,
-      excludedAdvanceAmount: 1100, // 800 + 300
+      expense: 4550, // 1200 + 450 + 600 + 300 (ก้อปปี้) + 2000 (พี่กั้ง)
+      excludedAdvanceCount: 1,
+      excludedAdvanceAmount: 800, // only พี่เก๋
     });
 
     // Filtered category/payer mode includes all expenses
@@ -307,11 +333,84 @@ describe('ledgerPayer', () => {
       payerContext: ctx,
     });
     expect(full).toEqual({
-      count: 6,
+      count: 7,
       income: 10000,
-      expense: 3350,
+      expense: 5350,
       excludedAdvanceCount: 0,
       excludedAdvanceAmount: 0,
     });
+  });
+
+  it('strips เบิกสำรองจ่าย prefix and trailing payer name from reimbursement descriptions while preserving item parentheticals and manual entries', () => {
+    const claimPiyem: FaReimbursement = {
+      id: 'reimb-yem-1',
+      date: '2026-12-02',
+      payerId: 'payer-yem',
+      payerName: 'พี่เยม',
+      description: 'ค่าจ้างพ่อรดน้ำ (จ่ายเงินสด)',
+      quantity: 1,
+      amount: 300,
+      status: 'approved',
+      ledgerEntryId: 'led-yem-1',
+    };
+    const ctx = {
+      reimbursementsById: new Map([[claimPiyem.id, claimPiyem]]),
+      reimbursementsByLedgerId: new Map([['led-yem-1', claimPiyem]]),
+    };
+
+    expect(
+      formatLedgerEntryDescription(
+        {
+          id: 'led-yem-1',
+          source: 'reimbursement',
+          sourceId: 'reimb-yem-1',
+          description: 'เบิกสำรองจ่าย: ค่าจ้างพ่อรดน้ำ (จ่ายเงินสด) (พี่เยม)',
+        },
+        ctx,
+      ),
+    ).toBe('ค่าจ้างพ่อรดน้ำ (จ่ายเงินสด)');
+
+    // Legacy prefix without trailing payer still strips only the prefix and preserves item parentheticals
+    expect(
+      formatLedgerEntryDescription(
+        {
+          id: 'led-yem-1',
+          source: 'reimbursement',
+          sourceId: 'reimb-yem-1',
+          description: 'เบิกสำรองจ่าย: ค่าจ้างพ่อรดน้ำ (จ่ายเงินสด)',
+        },
+        ctx,
+      ),
+    ).toBe('ค่าจ้างพ่อรดน้ำ (จ่ายเงินสด)');
+
+    // Clean new reimbursement entry stays intact even without lookup context
+    expect(
+      formatLedgerEntryDescription({
+        id: 'led-yem-new',
+        source: 'reimbursement',
+        sourceId: 'reimb-new',
+        description: 'ค่าน้ำมันรถยนต์พี่เย็ม (จ่ายเงิดสด 1,000.-)',
+      }),
+    ).toBe('ค่าน้ำมันรถยนต์พี่เย็ม (จ่ายเงิดสด 1,000.-)');
+
+    // Legacy reimbursement entry without lookup context removes both prefix and trailing payer suffix
+    expect(
+      formatLedgerEntryDescription({
+        id: 'led-legacy-reimb',
+        source: 'reimbursement',
+        sourceId: 'reimb-missing',
+        description: 'เบิกสำรองจ่าย: น้ำปะปา (แม่หลอด)',
+      }),
+    ).toBe('น้ำปะปา');
+
+    // Non-reimbursement entries keep parenthetical text untouched
+    expect(
+      formatLedgerEntryDescription({
+        id: 'led-fleet-1',
+        source: 'fleet',
+        sourceId: 'excavator-1',
+        description: 'ต้นทุนรถขุด SK200-8 (น้องโกลเด้น)',
+      }),
+    ).toBe('ต้นทุนรถขุด SK200-8 (น้องโกลเด้น)');
   });
 });

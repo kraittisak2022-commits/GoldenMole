@@ -6,7 +6,7 @@ import {
   buildExcavatorLedgerEntries,
   parseExcavatorLedgerSourceId,
 } from '../lib/excavatorLedger';
-import { encodeFleetLogMeta, getFleetLogMonth, parseFleetLogMeta } from '../lib/fleetMeta';
+import { encodeFleetLogMeta, getFleetLogHalf, getFleetLogMonth, parseFleetLogMeta } from '../lib/fleetMeta';
 import type { FaCategory, FaLedgerEntry, LedgerPaidBy } from '../types';
 
 export async function listExcavatorLedgerEntries(opts?: {
@@ -37,6 +37,7 @@ export async function updateExcavatorLedgerPaidBy(
   const logs = await listFleetLogs();
   const matching = logs.filter((log) => {
     if (log.assetId !== target.assetId || getFleetLogMonth(log) !== target.monthKey) return false;
+    if (target.half && getFleetLogHalf(log) !== target.half) return false;
     return parseFleetLogMeta(log.driverName).kind === 'excavator_daily';
   });
 

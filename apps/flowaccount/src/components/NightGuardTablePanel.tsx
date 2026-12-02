@@ -558,7 +558,7 @@ export default function NightGuardTablePanel({
               <tr className="bg-slate-100 text-ink">
                 <th className="px-1.5 py-2 text-center font-medium">#</th>
                 <th className="px-1.5 py-2 text-center font-medium">รับแล้ว</th>
-                <th className="sticky left-0 z-10 bg-slate-100 px-2 py-2 font-medium">รายชื่อ</th>
+                <th className="md:sticky md:left-0 md:z-10 bg-slate-100 px-2 py-2 font-medium">รายชื่อ</th>
                 <th className="px-1.5 py-2 text-right font-medium">เรท/คืน</th>
                 {dayNums.map((d) => (
                   <th
@@ -611,7 +611,7 @@ export default function NightGuardTablePanel({
                       />
                     </td>
                     <td
-                      className={`sticky left-0 z-10 px-2 py-1.5 font-medium text-ink whitespace-nowrap transition-colors duration-75 group-hover:bg-sky-50 ${
+                      className={`md:sticky md:left-0 md:z-10 px-2 py-1.5 font-medium text-ink whitespace-nowrap transition-colors duration-75 group-hover:bg-sky-50 ${
                         rowNum % 2 === 1 ? 'bg-white' : 'bg-slate-50'
                       }`}
                     >
@@ -817,7 +817,7 @@ export default function NightGuardTablePanel({
                 );
               })}
               <tr className="border-t-2 border-border bg-sky-100/80 font-semibold text-ink">
-                <td className="sticky left-0 z-10 bg-sky-100/80 px-2 py-2" colSpan={4}>
+                <td className="md:sticky md:left-0 md:z-10 bg-sky-100/80 px-2 py-2" colSpan={4}>
                   รวมคนนอนเฝ้าท่า ({displayedRows.length} คน)
                 </td>
                 {dayNums.map((d) => (

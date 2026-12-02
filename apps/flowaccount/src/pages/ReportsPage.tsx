@@ -17,6 +17,7 @@ import { listFleetLogs } from '../data/fleetLogs';
 import { listFuelSaleOverrides } from '../data/fuelSaleOverrides';
 import { listGoldenMoleFuelRecords } from '../data/goldenMoleFuel';
 import { listLedgerEntries } from '../data/ledger';
+import { syncAccruedPayerReimbursements } from '../data/reimbursements';
 import { listSalaryAdvances } from '../data/salaryAdvances';
 import { listWorkLogs } from '../data/workLogs';
 import { listAllWorkPeriodSummaries } from '../data/workPeriodSummaries';
@@ -104,7 +105,19 @@ export default function ReportsPage() {
             listFleetLogs(),
             listFuelSaleOverrides().catch(() => ({} as Record<string, FuelSaleOverride>)),
           ]);
-        setLedger(led);
+        const syncRes = await syncAccruedPayerReimbursements({ categories: cats }).catch(
+          () => null,
+        );
+        const effectiveLed =
+          syncRes && syncRes.syncedCount > 0
+            ? [
+                ...led,
+                ...syncRes.createdLedgerEntries.filter(
+                  (row) => !led.some((existing) => existing.id === row.id),
+                ),
+              ]
+            : led;
+        setLedger(effectiveLed);
         setCategories(cats);
         setEmployees(emps);
         setWorkLogs(wlogs);
@@ -122,7 +135,7 @@ export default function ReportsPage() {
             categories: cats,
           });
           const allDates = [
-            ...led.map((e) => e.date),
+            ...effectiveLed.map((e) => e.date),
             ...payrollLed.map((e) => e.date),
             ...wlogs.map((w) => w.workDate),
             ...flogs.map((f) => `${getFleetLogMonth(f)}-01`),

@@ -13,18 +13,28 @@ import {
   sumLedgerTotals,
   updateCategory,
 } from '../data/categories';
+import { recordAuditLog } from '../data/auditLogs';
 import { listExcavatorLedgerEntries } from '../data/excavatorLedger';
+import { diffCategory } from '../lib/auditLog';
+import {
+  isProjectCategory,
+  matchesAutoProjectHeuristic,
+  resolveSortOrderForGroup,
+} from '../lib/categoryGroups';
 import { listLedgerEntries } from '../data/ledger';
 import {
   listMonthHiddenCategories,
   restoreCategoryForMonth,
 } from '../data/monthHiddenCategories';
 import { listPayrollLedgerEntries } from '../data/payrollLedger';
+import { syncAccruedPayerReimbursements } from '../data/reimbursements';
 import { mergeLedgerWithExcavator } from '../lib/excavatorLedger';
+import { formatLedgerEntryDescription } from '../lib/ledgerPayer';
 import {
   collectMonthKeys,
   collectYearKeys,
   currentMonthKey,
+  formatThaiShortDate,
   currentYearKey,
   defaultActiveMonth,
   formatMonthLabel,
@@ -68,6 +78,7 @@ export default function CategoriesPage() {
   const [editingCat, setEditingCat] = useState<FaCategory | null>(null);
   const [catName, setCatName] = useState('');
   const [catKind, setCatKind] = useState<CategoryKind>('expense');
+  const [catIsProject, setCatIsProject] = useState<boolean | null>(null);
   const [catFormError, setCatFormError] = useState('');
   const [showArchived, setShowArchived] = useState(false);
   const [showHiddenInMonth, setShowHiddenInMonth] = useState(false);
@@ -84,8 +95,18 @@ export default function CategoriesPage() {
         listExcavatorLedgerEntries(),
         listMonthHiddenCategories(),
       ]);
+      const syncRes = await syncAccruedPayerReimbursements({ categories: c }).catch(() => null);
+      const effectiveLedgerRows =
+        syncRes && syncRes.syncedCount > 0
+          ? [
+              ...ledgerRows,
+              ...syncRes.createdLedgerEntries.filter(
+                (row) => !ledgerRows.some((existing) => existing.id === row.id),
+              ),
+            ]
+          : ledgerRows;
       const e = mergeLedgerWithExcavator(
-        mergeLedgerWithPayroll(ledgerRows, payrollRows, c),
+        mergeLedgerWithPayroll(effectiveLedgerRows, payrollRows, c),
         excavatorRows,
         c,
       );
@@ -177,38 +198,51 @@ export default function CategoriesPage() {
     [visibleCategories, periodEntries],
   );
 
-  const groupedSummarySections = useMemo(
-    () =>
-      (
-        [
-          {
-            key: 'income' as const,
-            label: 'หมวดรายรับ',
-            headerClass: 'bg-emerald-50/80 text-emerald-900',
-            rows: summaries.filter((s) => s.category.kind === 'income'),
-          },
-          {
-            key: 'expense' as const,
-            label: 'หมวดรายจ่าย',
-            headerClass: 'bg-slate-100/90 text-ink',
-            rows: summaries.filter((s) => s.category.kind === 'expense'),
-          },
-          {
-            key: 'both' as const,
-            label: 'หมวดรับ/จ่าย',
-            headerClass: 'bg-sky-50/80 text-sky-900',
-            rows: summaries.filter((s) => s.category.kind === 'both'),
-          },
-        ] as const
-      )
-        .filter((section) => section.rows.length > 0)
-        .map((section) => ({
-          ...section,
-          incomeTotal: section.rows.reduce((sum, r) => sum + r.incomeTotal, 0),
-          expenseTotal: section.rows.reduce((sum, r) => sum + r.expenseTotal, 0),
-        })),
-    [summaries],
-  );
+  const groupedSummarySections = useMemo(() => {
+    const projectRows = summaries.filter((s) => isProjectCategory(s.category));
+    const hasProjects = projectRows.length > 0;
+    return (
+      [
+        {
+          key: 'income' as const,
+          label: 'หมวดรายรับ',
+          headerClass: 'bg-emerald-50/80 text-emerald-900',
+          rows: summaries.filter(
+            (s) => s.category.kind === 'income' && !isProjectCategory(s.category),
+          ),
+        },
+        {
+          key: 'project' as const,
+          label: 'กลุ่มโครงการ / พื้นที่',
+          headerClass: 'bg-amber-50/80 text-amber-950',
+          rows: projectRows,
+        },
+        {
+          key: 'expense' as const,
+          label: hasProjects ? 'หมวดรายจ่ายทั่วไป' : 'หมวดรายจ่าย',
+          headerClass: 'bg-slate-100/90 text-ink',
+          rows: summaries.filter(
+            (s) => s.category.kind === 'expense' && !isProjectCategory(s.category),
+          ),
+        },
+        {
+          key: 'both' as const,
+          label: 'หมวดรับ/จ่าย',
+          headerClass: 'bg-sky-50/80 text-sky-900',
+          rows: summaries.filter(
+            (s) => s.category.kind === 'both' && !isProjectCategory(s.category),
+          ),
+        },
+      ] as const
+    )
+      .filter((section) => section.rows.length > 0)
+      .map((section) => ({
+        ...section,
+        hasProjects,
+        incomeTotal: section.rows.reduce((sum, r) => sum + r.incomeTotal, 0),
+        expenseTotal: section.rows.reduce((sum, r) => sum + r.expenseTotal, 0),
+      }));
+  }, [summaries]);
 
   const periodTotals = useMemo(() => sumLedgerTotals(periodEntries), [periodEntries]);
 
@@ -239,8 +273,13 @@ export default function CategoriesPage() {
 
   const partyLineColumns: Column<FaLedgerEntry>[] = useMemo(
     () => [
-      { key: 'date', header: 'วันที่', render: (r) => r.date },
-      { key: 'desc', header: 'รายการ', render: (r) => r.description },
+      {
+        key: 'date',
+        header: 'วันที่',
+        className: 'whitespace-nowrap tabular-nums',
+        render: (r) => formatThaiShortDate(r.date),
+      },
+      { key: 'desc', header: 'รายการ', render: (r) => formatLedgerEntryDescription(r) },
       {
         key: 'cat',
         header: 'หมวดหมู่',
@@ -293,6 +332,7 @@ export default function CategoriesPage() {
     setEditingCat(null);
     setCatName('');
     setCatKind('expense');
+    setCatIsProject(null);
     setCatFormError('');
     setAddOpen(true);
   };
@@ -301,9 +341,15 @@ export default function CategoriesPage() {
     setEditingCat(cat);
     setCatName(cat.name);
     setCatKind(cat.kind);
+    setCatIsProject(isProjectCategory(cat));
     setCatFormError('');
     setAddOpen(true);
   };
+
+  const effectiveCatIsProject =
+    catIsProject !== null
+      ? catIsProject
+      : matchesAutoProjectHeuristic({ id: editingCat?.id || '', name: catName });
 
   const submitCategory = async (e: FormEvent) => {
     e.preventDefault();
@@ -319,22 +365,52 @@ export default function CategoriesPage() {
     setCatFormError('');
     try {
       if (editingCat) {
-        const updated = await updateCategory(editingCat.id, {
+        const prevIsProject = isProjectCategory(editingCat);
+        const patch: { name: string; kind: CategoryKind; sortOrder?: number } = {
           name: trimmed,
           kind: catKind,
+        };
+        if (effectiveCatIsProject !== prevIsProject) {
+          patch.sortOrder = resolveSortOrderForGroup(
+            effectiveCatIsProject,
+            editingCat.sortOrder,
+          );
+        }
+        const updated = await updateCategory(editingCat.id, patch);
+        void recordAuditLog({
+          module: 'categories',
+          operation: 'update',
+          entityLabel: updated.name,
+          entityId: updated.id,
+          changes: diffCategory(editingCat, updated),
         });
         setMessage(`แก้ไขหมวด "${updated.name}" แล้ว`);
       } else {
+        const nextBaseOrder =
+          (categories.reduce((m, c) => Math.max(m, Math.abs(c.sortOrder) % 1000), 0) || 0) + 10;
+        const autoProj = matchesAutoProjectHeuristic({ id: '', name: trimmed });
+        const chosenSortOrder =
+          effectiveCatIsProject === autoProj
+            ? nextBaseOrder
+            : resolveSortOrderForGroup(effectiveCatIsProject, nextBaseOrder);
         const created = await saveCategory({
           name: trimmed,
           kind: catKind,
-          sortOrder: (categories.reduce((m, c) => Math.max(m, c.sortOrder), 0) || 0) + 10,
+          sortOrder: chosenSortOrder,
+        });
+        void recordAuditLog({
+          module: 'categories',
+          operation: 'create',
+          entityLabel: created.name,
+          entityId: created.id,
+          changes: diffCategory(null, created),
         });
         setMessage(`เพิ่มหมวด "${created.name}" แล้ว`);
       }
       setEditingCat(null);
       setCatName('');
       setCatKind('expense');
+      setCatIsProject(null);
       setAddOpen(false);
       await reload();
     } catch (err) {
@@ -351,6 +427,19 @@ export default function CategoriesPage() {
     if (!ok) return;
     try {
       const result = await deleteCategory(cat.id);
+      void recordAuditLog({
+        module: 'categories',
+        operation: result === 'deleted' ? 'delete' : 'update',
+        entityLabel: cat.name,
+        entityId: cat.id,
+        changes: [
+          {
+            field: 'สถานะหมวดหมู่',
+            before: 'ใช้งานปกติ',
+            after: result === 'deleted' ? 'ลบออกจากระบบ' : 'ปิดใช้งาน (เก็บเข้ากรุ)',
+          },
+        ],
+      });
       setMessage(
         result === 'deleted'
           ? `ลบหมวด "${label}" แล้ว`
@@ -366,6 +455,13 @@ export default function CategoriesPage() {
   const onRestore = async (cat: FaCategory) => {
     try {
       await restoreCategory(cat.id);
+      void recordAuditLog({
+        module: 'categories',
+        operation: 'update',
+        entityLabel: cat.name,
+        entityId: cat.id,
+        changes: [{ field: 'สถานะหมวดหมู่', before: 'ปิดใช้งาน (เก็บเข้ากรุ)', after: 'ใช้งานปกติ' }],
+      });
       setMessage(`เปิดใช้หมวด "${cat.name}" อีกครั้งแล้ว`);
       await reload();
     } catch (err) {
@@ -376,6 +472,13 @@ export default function CategoriesPage() {
   const onRestoreInMonth = async (cat: FaCategory) => {
     try {
       await restoreCategoryForMonth(monthKey, cat.id);
+      void recordAuditLog({
+        module: 'categories',
+        operation: 'update',
+        entityLabel: `${cat.name} (เดือน${formatMonthLabel(monthKey)})`,
+        entityId: cat.id,
+        changes: [{ field: 'การแสดงผลในเดือนนี้', before: 'นำออกจากเดือนนี้', after: 'นำกลับมาใช้' }],
+      });
       setMessage(`นำหมวด "${cat.name}" กลับมาใช้ในเดือน${formatMonthLabel(monthKey)} แล้ว`);
       await reload();
     } catch (err) {
@@ -719,7 +822,12 @@ export default function CategoriesPage() {
                               </span>
                               {section.key === 'expense' ? (
                                 <span className="tabular-nums">
-                                  รวมรายจ่าย {formatMoney(section.expenseTotal)} บาท
+                                  {section.hasProjects ? 'รวมรายจ่ายทั่วไป' : 'รวมรายจ่าย'}{' '}
+                                  {formatMoney(section.expenseTotal)} บาท
+                                </span>
+                              ) : section.key === 'project' ? (
+                                <span className="tabular-nums">
+                                  รวมรายจ่ายโครงการ {formatMoney(section.expenseTotal)} บาท
                                 </span>
                               ) : section.key === 'income' ? (
                                 <span className="tabular-nums">
@@ -889,6 +997,15 @@ export default function CategoriesPage() {
               <option value="both">ทั้งสอง</option>
             </Select>
           </Field>
+          <label className="inline-flex cursor-pointer items-center gap-2 text-sm text-ink">
+            <input
+              type="checkbox"
+              className="size-4 accent-amber-600"
+              checked={effectiveCatIsProject}
+              onChange={(e) => setCatIsProject(e.target.checked)}
+            />
+            <span>จัดอยู่ในกลุ่มโครงการ / พื้นที่</span>
+          </label>
         </form>
       </Modal>
     </div>

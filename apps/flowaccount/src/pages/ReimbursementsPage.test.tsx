@@ -18,6 +18,7 @@ const rejectReimbursement = vi.fn();
 const markReimbursementRepaid = vi.fn();
 const attachRepaymentProof = vi.fn();
 const markReimbursementsRepaidBatch = vi.fn();
+const syncAccruedPayerReimbursements = vi.fn();
 const uploadReimbProof = vi.fn();
 
 vi.mock('../auth/AuthProvider', () => ({
@@ -59,6 +60,8 @@ vi.mock('../data/reimbursements', async () => {
     markReimbursementRepaid: (...args: unknown[]) => markReimbursementRepaid(...args),
     attachRepaymentProof: (...args: unknown[]) => attachRepaymentProof(...args),
     markReimbursementsRepaidBatch: (...args: unknown[]) => markReimbursementsRepaidBatch(...args),
+    syncAccruedPayerReimbursements: (...args: unknown[]) =>
+      syncAccruedPayerReimbursements(...args),
   };
 });
 
@@ -140,6 +143,12 @@ describe('ReimbursementsPage per-person advances & batch repayment', () => {
     approveReimbursementsBatch.mockReset();
     updateReimbursementCategory.mockReset();
     markReimbursementsRepaidBatch.mockReset();
+    syncAccruedPayerReimbursements.mockReset();
+    syncAccruedPayerReimbursements.mockImplementation(async (opts?: { reimbursements?: FaReimbursement[] }) => ({
+      syncedCount: 0,
+      createdLedgerEntries: [],
+      updatedReimbursements: opts?.reimbursements ?? [],
+    }));
     uploadReimbProof.mockReset();
   });
 
@@ -486,6 +495,153 @@ describe('ReimbursementsPage per-person advances & batch repayment', () => {
         id: 'reimb-led-led-01',
         categoryId: 'cat-food',
         ledgerEntryId: 'led-01',
+      });
+    });
+  });
+
+  it('wraps the batch-approve modal table in an overflow-x-auto scroll container so category dropdowns never clip on mobile', async () => {
+    const user = userEvent.setup();
+    reimbDb = [
+      {
+        id: 'reimb-p1',
+        date: '2026-12-01',
+        payerId: 'payer-3',
+        payerName: 'น้าปุ้ม',
+        description: 'ข้อต่อ PE',
+        quantity: 2,
+        amount: 320,
+        status: 'pending',
+      },
+      {
+        id: 'reimb-p2',
+        date: '2026-12-02',
+        payerId: 'payer-3',
+        payerName: 'น้าปุ้ม',
+        description: 'น้ำมันดีเซล',
+        quantity: 1,
+        amount: 500,
+        status: 'pending',
+      },
+    ];
+
+    renderReimbursements();
+    await user.click(await screen.findByRole('button', { name: /น้าปุ้ม.*2 รายการ/ }));
+    await user.click(screen.getByRole('button', { name: /อนุมัติทั้งหมด \(2 รายการ/ }));
+
+    const dialog = screen.getByRole('dialog', { name: 'อนุมัติการเบิกเงินทั้งหมด' });
+    const table = within(dialog).getByRole('table');
+    expect(table.parentElement?.className).toContain('overflow-x-auto');
+  });
+
+  it('combines payer claim links into clean cards without raw URLs, shows idle payers compactly, and supports copy + restore', async () => {
+    const user = userEvent.setup();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+
+    payersDb = [
+      { id: 'payer-1', name: 'ก้อปปี้', shareToken: 'tok-copy-123456', inactive: false },
+      { id: 'payer-2', name: 'พี่เก๋', shareToken: 'tok-kae-654321', inactive: false },
+      { id: 'payer-3', name: 'ตาเปลี่ยน', shareToken: 'tok-taplian-9999', inactive: false },
+      { id: 'payer-4', name: 'แม่หลอด', shareToken: 'tok-maelod-8888', inactive: true },
+    ];
+    setPayerInactive.mockImplementation(async (id: string, inactive = true) => {
+      payersDb = payersDb.map((p) => (p.id === id ? { ...p, inactive } : p));
+    });
+
+    renderReimbursements();
+    await screen.findByRole('button', { name: /ก้อปปี้.*2 รายการ/ });
+
+    // Raw full claim URLs should NOT be dumped as visible text clutter
+    expect(screen.queryByText('https://example.com/claim/tok-copy-123456')).not.toBeInTheDocument();
+
+    // Active claim card has integrated copy link button with instant copied state
+    const copyGoppyBtn = screen.getByRole('button', { name: 'คัดลอกลิงก์ของ ก้อปปี้' });
+    await user.click(copyGoppyBtn);
+    expect(writeText).toHaveBeenCalledWith('https://example.com/claim/tok-copy-123456');
+    expect(within(copyGoppyBtn).getByText('คัดลอกแล้ว')).toBeInTheDocument();
+
+    // Idle active payer (ตาเปลี่ยน - 0 unpaid claims) still appears in compact link grid
+    expect(screen.getByText('ตาเปลี่ยน')).toBeInTheDocument();
+    const copyTaBtn = screen.getByRole('button', { name: 'คัดลอกลิงก์ของ ตาเปลี่ยน' });
+    await user.click(copyTaBtn);
+    expect(writeText).toHaveBeenCalledWith('https://example.com/claim/tok-taplian-9999');
+
+    // Inactive payers are tucked behind a toggle and can be re-enabled
+    const showInactiveBtn = screen.getByRole('button', { name: /รายชื่อที่ปิดใช้ \(1\)/ });
+    await user.click(showInactiveBtn);
+    await user.click(screen.getByRole('button', { name: 'เปิดใช้ลิงก์ของ แม่หลอด' }));
+    await waitFor(() => {
+      expect(setPayerInactive).toHaveBeenCalledWith('payer-4', false);
+    });
+
+    confirmSpy.mockRestore();
+  });
+
+  it('allows confirming bank transfer repayment in batch and single mode without attaching a slip', async () => {
+    const user = userEvent.setup();
+    markReimbursementsRepaidBatch.mockImplementation(
+      async ({ ids, method }: { ids: string[]; method: 'cash' | 'transfer' | 'slip' }) => {
+        const now = '2026-12-02T03:00:00.000Z';
+        reimbDb = reimbDb.map((r) =>
+          ids.includes(r.id)
+            ? { ...r, repaidAt: now, repaymentProofUrl: method === 'transfer' ? 'transfer' : null }
+            : r,
+        );
+        return reimbDb.filter((r) => ids.includes(r.id));
+      },
+    );
+
+    renderReimbursements();
+    await user.click(await screen.findByRole('button', { name: /ก้อปปี้.*2 รายการ/ }));
+
+    await user.click(
+      screen.getByRole('button', { name: /บันทึกจ่ายคืนทั้งหมด \(2 รายการ · 1,850 บาท\)/ }),
+    );
+    const modal = screen.getByRole('dialog', { name: 'บันทึกการจ่ายคืนทั้งหมด' });
+    await user.click(within(modal).getByRole('button', { name: 'ยืนยันโอนจ่ายทั้งหมด' }));
+
+    await waitFor(() => {
+      expect(uploadReimbProof).not.toHaveBeenCalled();
+      expect(markReimbursementsRepaidBatch).toHaveBeenCalledWith({
+        ids: ['reimb-led-led-01', 'reimb-led-led-15'],
+        method: 'transfer',
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByRole('tab', { name: 'จ่ายคืนแล้ว (3)' })).toBeInTheDocument();
+    });
+    await user.click(screen.getByRole('tab', { name: 'จ่ายคืนแล้ว (3)' }));
+    await user.click(screen.getByRole('button', { name: /ก้อปปี้.*2 รายการ/ }));
+    expect(screen.getAllByText('โอนจ่ายแล้ว')).toHaveLength(2);
+  });
+
+  it('allows editing category inline on already-repaid items in the repaid history tab and syncs to ledger', async () => {
+    const user = userEvent.setup();
+    updateReimbursementCategory.mockImplementation(
+      async ({ id, categoryId }: { id: string; categoryId: string }) => {
+        reimbDb = reimbDb.map((r) => (r.id === id ? { ...r, approvedCategoryId: categoryId } : r));
+        return reimbDb.find((r) => r.id === id)!;
+      },
+    );
+
+    renderReimbursements();
+    await user.click(await screen.findByRole('tab', { name: 'จ่ายคืนแล้ว (1)' }));
+    await user.click(screen.getByRole('button', { name: /พี่เก๋.*1 รายการ/ }));
+
+    const select = screen.getByLabelText('หมวดหมู่ ซื้อน้ำดื่ม') as HTMLSelectElement;
+    expect(select.value).toBe('cat-food');
+
+    await user.selectOptions(select, 'cat-oct-general');
+    await waitFor(() => {
+      expect(updateReimbursementCategory).toHaveBeenCalledWith({
+        id: 'reimb-paid-1',
+        categoryId: 'cat-oct-general',
+        ledgerEntryId: 'led-paid-1',
       });
     });
   });

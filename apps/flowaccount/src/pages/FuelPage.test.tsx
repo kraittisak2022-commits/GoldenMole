@@ -252,7 +252,7 @@ describe('FuelPage October fuel sales out (no main tank)', () => {
     });
   });
 
-  it('auto-syncs November StockIn purchases, displays unpriced badge + sales out, and supports manual force sync', async () => {
+  it('auto-syncs November StockIn purchases and sales out directly from the database without a manual sync button', async () => {
     ledgerDb.push({
       id: 'led-gm-fuel-nov-1',
       date: '2026-11-12',
@@ -288,30 +288,66 @@ describe('FuelPage October fuel sales out (no main tank)', () => {
       return gmDb;
     });
 
-    const user = userEvent.setup();
     renderFuelPage('/fuel?month=2026-11');
 
-    const syncBtn = await screen.findByRole('button', { name: 'ดึงข้อมูลน้ำมันจากเว็บหลัก' });
     await waitFor(() => {
       expect(syncGoldenMoleFuelPurchasesMonth).toHaveBeenCalledWith('2026-11', { mode: 'auto' });
       expect(listGoldenMoleFuelRecords).toHaveBeenCalledWith('2026-11');
+      expect(screen.getByText('รับเข้าถังหลัก (เว็บหลัก)')).toBeInTheDocument();
     });
 
-    // Shows synced unpriced purchase row + November sales-out row
-    expect(screen.getByText('รับเข้าถังหลัก (เว็บหลัก)')).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'ดึงข้อมูลน้ำมันจากเว็บหลัก' }),
+    ).not.toBeInTheDocument();
     expect(screen.getByText('รอใส่ยอดเงิน')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'ใส่ยอดเงิน' })).toBeInTheDocument();
     expect(
       screen.getByText('เบิกน้ำมัน: นายกเบิก 1200 ลิตร (ดีเซล · ถังหลัก)'),
     ).toBeInTheDocument();
+  });
 
-    // Clicking manual sync triggers force mode and displays status message
-    await user.click(syncBtn);
+  it('keeps the month filter bar mobile-safe without rigid flex-nowrap overflow', async () => {
+    renderFuelPage('/fuel?month=2026-10');
+    const monthSelect = await screen.findByLabelText('เดือน');
+    const row = monthSelect.parentElement;
+    expect(row?.className).toContain('flex-wrap');
+    expect(row?.className).not.toContain('flex-nowrap');
+    expect(monthSelect.className).toContain('min-w-0');
+  });
+
+  it('strips เบิกสำรองจ่าย prefix and trailing payer name from reimbursement fuel rows', async () => {
+    ledgerDb = [
+      {
+        id: 'led-reimb-fuel-1',
+        date: '2026-12-02',
+        description: 'เบิกสำรองจ่าย: ค่าน้ำมันรถยนต์พี่เย็ม (จ่ายเงิดสด 1,000.-) (พี่เยม)',
+        categoryId: 'cat-fuel',
+        entryType: 'expense',
+        quantity: 1,
+        amount: 1000,
+        source: 'reimbursement',
+        sourceId: 'reimb-fuel-1',
+      },
+      {
+        id: 'led-reimb-fuel-2',
+        date: '2026-12-02',
+        description: 'เบิกสำรองจ่าย: ค่าน้ำมันเบนซิน 95 (พี่เยม)',
+        categoryId: 'cat-fuel',
+        entryType: 'expense',
+        quantity: 1,
+        amount: 500,
+        source: 'reimbursement',
+        sourceId: 'reimb-fuel-2',
+      },
+    ];
+
+    renderFuelPage('/fuel?month=2026-12');
+
     await waitFor(() => {
-      expect(syncGoldenMoleFuelPurchasesMonth).toHaveBeenCalledWith('2026-11', { mode: 'force' });
+      expect(screen.getByText('ค่าน้ำมันรถยนต์พี่เย็ม (จ่ายเงิดสด 1,000.-)')).toBeInTheDocument();
+      expect(screen.getByText('ค่าน้ำมันเบนซิน 95')).toBeInTheDocument();
     });
-    expect(
-      await screen.findByText(/ดึงข้อมูลน้ำมันจากเว็บหลักประจำเดือน พฤศจิกายน 2569 แล้ว/),
-    ).toBeInTheDocument();
+    expect(screen.queryByText(/เบิกสำรองจ่าย:/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/\(พี่เยม\)/)).not.toBeInTheDocument();
   });
 });

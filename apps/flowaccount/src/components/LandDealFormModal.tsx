@@ -343,6 +343,7 @@ export default function LandDealFormModal({
                       id={`parcel-rai-${index}`}
                       placeholder="0"
                       step="1"
+                      className="min-w-0 px-2 sm:px-3"
                       value={parcel.areaRai}
                       onValueChange={(v) => updateParcel(index, { areaRai: v })}
                     />
@@ -352,6 +353,7 @@ export default function LandDealFormModal({
                       id={`parcel-ngan-${index}`}
                       placeholder="0"
                       step="1"
+                      className="min-w-0 px-2 sm:px-3"
                       value={parcel.areaNgan}
                       onValueChange={(v) => updateParcel(index, { areaNgan: v })}
                     />
@@ -360,6 +362,7 @@ export default function LandDealFormModal({
                     <MoneyInput
                       id={`parcel-sqwah-${index}`}
                       placeholder="0"
+                      className="min-w-0 px-2 sm:px-3"
                       value={parcel.areaSqWah}
                       onValueChange={(v) => updateParcel(index, { areaSqWah: v })}
                     />
@@ -573,7 +576,7 @@ export default function LandDealFormModal({
               placeholder="เช่น ราคาสองเจ้ารวมกัน หรือรายละเอียดเงื่อนไขเพิ่มเติม"
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              className="w-full rounded-DEFAULT border border-border bg-surface px-3 py-2.5 text-sm text-ink placeholder:text-muted transition-colors duration-200 focus:border-accent"
+              className="w-full rounded-DEFAULT border border-border bg-surface px-3 py-2.5 text-base sm:text-sm text-ink placeholder:text-muted transition-colors duration-200 focus:border-accent"
             />
           </Field>
         </div>

@@ -142,8 +142,91 @@ describe('excavatorLedger', () => {
       monthKey: '2026-10',
       assetId: 'fleet-exc-golden',
     });
+    expect(parseExcavatorLedgerSourceId('excavator-live:2026-10:1-15:fleet-exc-sdlg')).toEqual({
+      monthKey: '2026-10',
+      half: '1-15',
+      assetId: 'fleet-exc-sdlg',
+    });
+    expect(parseExcavatorLedgerSourceId('excavator-live:2026-10:16-end:fleet-exc-sdlg')).toEqual({
+      monthKey: '2026-10',
+      half: '16-end',
+      assetId: 'fleet-exc-sdlg',
+    });
     expect(parseExcavatorLedgerSourceId('payroll-live:2026-10:monthly')).toBeNull();
     expect(parseExcavatorLedgerSourceId(null)).toBeNull();
+  });
+
+  it('splits พ่อหลวงพูล SDLG (E6210H) into two half-month ledger entries (1-15 and 16-end) with independent paidBy', () => {
+    const sdlgAsset: FaFleetAsset = {
+      id: 'fleet-exc-sdlg',
+      name: 'พ่อหลวงพูล SDLG (E6210H)',
+      dailyRate: 4000,
+      inactive: false,
+    };
+    const sdlgLogs: FaFleetLog[] = [
+      {
+        id: 'f-sdlg-1',
+        workDate: '2026-10-10',
+        assetId: sdlgAsset.id,
+        driverName: encodeFleetLogMeta({
+          kind: 'excavator_daily',
+          driver: 'พี่นิก',
+          driverWage: 700,
+          paidBy: 'A',
+        }),
+        workDays: 1,
+        otAmount: 0,
+        incomeAmount: 0,
+        totalCost: 4000,
+        dailyRateSnapshot: 4000,
+        assetNameSnapshot: sdlgAsset.name,
+      },
+      {
+        id: 'f-sdlg-2',
+        workDate: '2026-10-20',
+        assetId: sdlgAsset.id,
+        driverName: encodeFleetLogMeta({
+          kind: 'excavator_daily',
+          driver: 'พี่นิก',
+          driverWage: 700,
+          paidBy: 'B',
+        }),
+        workDays: 1,
+        otAmount: 0,
+        incomeAmount: 0,
+        totalCost: 4000,
+        dailyRateSnapshot: 4000,
+        assetNameSnapshot: sdlgAsset.name,
+      },
+    ];
+
+    const derived = buildExcavatorLedgerEntries({
+      fleetAssets: [sdlgAsset],
+      fleetLogs: sdlgLogs,
+      categories,
+    });
+
+    expect(derived).toHaveLength(2);
+    const p1 = derived.find((e) => e.id === 'excavator-live-2026-10-1-15-fleet-exc-sdlg')!;
+    const p2 = derived.find((e) => e.id === 'excavator-live-2026-10-16-end-fleet-exc-sdlg')!;
+
+    expect(p1).toMatchObject({
+      date: '2026-10-15',
+      amount: 4700,
+      quantity: 1,
+      paidBy: 'A',
+      sourceId: 'excavator-live:2026-10:1-15:fleet-exc-sdlg',
+    });
+    expect(p1.description).toContain('งวด 1–15');
+
+    expect(p2).toMatchObject({
+      date: '2026-10-31',
+      amount: 4700,
+      quantity: 1,
+      paidBy: 'B',
+      sourceId: 'excavator-live:2026-10:16-end:fleet-exc-sdlg',
+    });
+    expect(p2.description).toContain('งวด 16–31');
   });
 
   it('merges derived excavator entries without duplicating existing rows or double-counting in Dashboard overview', () => {

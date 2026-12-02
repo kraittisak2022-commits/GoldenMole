@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { calcFleetMargin } from '../calc/fleet';
 import { getFleetLog } from '../data/fleetLogs';
+import { formatThaiShortDate } from '../lib/ledgerMonth';
 import type { FaFleetLog } from '../types';
 import { formatMoney } from '../types';
 import Button from '../components/ui/Button';
@@ -50,7 +51,7 @@ export default function FleetStatementPage() {
         </div>
         <div>
           <dt className="text-muted">วันที่ทำงาน</dt>
-          <dd>{log.workDate}</dd>
+          <dd className="tabular-nums">{formatThaiShortDate(log.workDate)}</dd>
         </div>
         <div>
           <dt className="text-muted">จำนวนวัน</dt>

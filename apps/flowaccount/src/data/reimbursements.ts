@@ -1,10 +1,61 @@
+import { isAccruedPayerName } from '../lib/ledgerPayer';
 import { supabase } from '../lib/supabase';
-import type { EntryType, FaReimbursement, PayerReimbSummary } from '../types';
+import type {
+  EntryType,
+  FaCategory,
+  FaLedgerEntry,
+  FaReimbPayer,
+  FaReimbursement,
+  PayerReimbSummary,
+} from '../types';
 import { newId } from '../types';
-import { saveLedgerEntry } from './ledger';
+import { deleteLedgerEntry, saveLedgerEntry } from './ledger';
+
+export const DEFAULT_REIMBURSE_CATEGORY_ID = 'cat-reimburse';
 
 export function linkedReimbursementIdForLedger(ledgerEntryId: string): string {
   return `reimb-led-${ledgerEntryId}`;
+}
+
+export function accruedLedgerIdForReimbursement(reimbursementId: string): string {
+  return `led-reimb-${reimbursementId}`;
+}
+
+export function resolveFallbackReimburseCategoryId(
+  categories?: Pick<FaCategory, 'id' | 'name' | 'kind' | 'archived'>[],
+): string {
+  if (!categories?.length) return DEFAULT_REIMBURSE_CATEGORY_ID;
+  const activeById = categories.find((c) => !c.archived && c.id === DEFAULT_REIMBURSE_CATEGORY_ID);
+  if (activeById) return activeById.id;
+  const activeByName = categories.find((c) => !c.archived && c.name.trim() === 'สำรองจ่าย');
+  if (activeByName) return activeByName.id;
+  const anyById = categories.find((c) => c.id === DEFAULT_REIMBURSE_CATEGORY_ID);
+  if (anyById) return anyById.id;
+  const generalOct = categories.find((c) => !c.archived && c.id === 'cat-oct-general');
+  if (generalOct) return generalOct.id;
+  const firstExpense = categories.find(
+    (c) => !c.archived && (c.kind === 'expense' || c.kind === 'both'),
+  );
+  return firstExpense?.id || DEFAULT_REIMBURSE_CATEGORY_ID;
+}
+
+async function resolveLiveFallbackReimburseCategoryId(): Promise<string> {
+  try {
+    const q = supabase.from('fa_categories')?.select?.('id, name, kind, archived');
+    if (!q) return DEFAULT_REIMBURSE_CATEGORY_ID;
+    const { data, error } = await q;
+    if (error || !Array.isArray(data)) return DEFAULT_REIMBURSE_CATEGORY_ID;
+    return resolveFallbackReimburseCategoryId(
+      data.map((r: any) => ({
+        id: String(r.id),
+        name: String(r.name || ''),
+        kind: r.kind,
+        archived: Boolean(r.archived),
+      })),
+    );
+  } catch {
+    return DEFAULT_REIMBURSE_CATEGORY_ID;
+  }
 }
 
 const map = (row: any): FaReimbursement => ({
@@ -59,7 +110,33 @@ export async function saveReimbursement(input: {
   };
   const { data, error } = await supabase.from('fa_reimbursements').upsert(row).select('*').single();
   if (error) throw new Error(error.message);
-  return map(data);
+  const saved = map(data);
+
+  if (isAccruedPayerName(saved.payerName) && !saved.ledgerEntryId) {
+    const fallbackCategoryId = await resolveLiveFallbackReimburseCategoryId();
+    const ledger = await saveLedgerEntry({
+      id: accruedLedgerIdForReimbursement(saved.id),
+      date: saved.date,
+      description: saved.description.trim(),
+      categoryId: fallbackCategoryId,
+      entryType: 'expense',
+      quantity: saved.quantity,
+      amount: saved.amount,
+      source: 'reimbursement',
+      sourceId: saved.id,
+      createdBy: saved.payerName,
+    });
+    const { data: linkedData, error: linkErr } = await supabase
+      .from('fa_reimbursements')
+      .update({ ledger_entry_id: ledger.id })
+      .eq('id', saved.id)
+      .select('*')
+      .single();
+    if (linkErr) throw new Error(linkErr.message);
+    return map(linkedData);
+  }
+
+  return saved;
 }
 
 export async function saveReimbursementBatch(input: {
@@ -104,15 +181,43 @@ export async function approveReimbursement(input: {
     throw new Error('รายการนี้ถูกอนุมัติแล้ว');
   }
 
-  // Ledger posts only after repayment proof — see attachRepaymentProof.
+  let ledgerEntryId = input.reimbursement.ledgerEntryId || null;
+  if (ledgerEntryId) {
+    const { error: ledgerError } = await supabase
+      .from('fa_ledger_entries')
+      .update({ category_id: input.categoryId })
+      .eq('id', ledgerEntryId);
+    if (ledgerError) throw new Error(ledgerError.message);
+  } else if (isAccruedPayerName(input.reimbursement.payerName)) {
+    const ledger = await saveLedgerEntry({
+      id: accruedLedgerIdForReimbursement(input.reimbursement.id),
+      date: input.reimbursement.date,
+      description: input.reimbursement.description.trim(),
+      categoryId: input.categoryId,
+      entryType: 'expense',
+      quantity: input.reimbursement.quantity,
+      amount: input.reimbursement.amount,
+      source: 'reimbursement',
+      sourceId: input.reimbursement.id,
+      createdBy: input.approvedBy || null,
+    });
+    ledgerEntryId = ledger.id;
+  }
+
+  // Non-accrued payers post to ledger only after repayment — see markReimbursementRepaid.
+  const patch: Record<string, unknown> = {
+    status: 'approved',
+    approved_category_id: input.categoryId,
+    approved_by: input.approvedBy,
+    approved_at: new Date().toISOString(),
+  };
+  if (ledgerEntryId) {
+    patch.ledger_entry_id = ledgerEntryId;
+  }
+
   const { data, error } = await supabase
     .from('fa_reimbursements')
-    .update({
-      status: 'approved',
-      approved_category_id: input.categoryId,
-      approved_by: input.approvedBy,
-      approved_at: new Date().toISOString(),
-    })
+    .update(patch)
     .eq('id', input.reimbursement.id)
     .select('*')
     .single();
@@ -178,12 +283,96 @@ export async function updateReimbursementCategory(input: {
 }
 
 export async function rejectReimbursement(id: string): Promise<void> {
+  const { data: existing } = await supabase
+    .from('fa_reimbursements')
+    .select('id, ledger_entry_id, status, repaid_at, repayment_proof_url')
+    .eq('id', id)
+    .maybeSingle();
+
   const { error } = await supabase
     .from('fa_reimbursements')
-    .update({ status: 'rejected' })
+    .update({ status: 'rejected', ledger_entry_id: null })
     .eq('id', id)
     .eq('status', 'pending');
   if (error) throw new Error(error.message);
+
+  if (
+    existing?.status === 'pending' &&
+    existing?.ledger_entry_id &&
+    !existing.repaid_at &&
+    !existing.repayment_proof_url
+  ) {
+    await deleteLedgerEntry(existing.ledger_entry_id);
+  }
+}
+
+/**
+ * Ensures any non-rejected reimbursement rows belonging to accrued payers (`ก้อปปี้` / `พี่กั้ง`)
+ * that do not yet have a `ledger_entry_id` are deterministically synced into `fa_ledger_entries`.
+ */
+export async function syncAccruedPayerReimbursements(opts?: {
+  reimbursements?: FaReimbursement[];
+  categories?: FaCategory[];
+  payers?: FaReimbPayer[];
+}): Promise<{
+  syncedCount: number;
+  createdLedgerEntries: FaLedgerEntry[];
+  updatedReimbursements: FaReimbursement[];
+}> {
+  const reimbRows = opts?.reimbursements ?? (await listReimbursements());
+  const payersById = new Map((opts?.payers ?? []).map((p) => [p.id, p]));
+  const candidates = reimbRows.filter((row) => {
+    if (row.status === 'rejected' || row.ledgerEntryId) return false;
+    const latestName = row.payerId ? payersById.get(row.payerId)?.name : undefined;
+    return isAccruedPayerName(latestName || row.payerName) || isAccruedPayerName(row.payerName);
+  });
+
+  if (candidates.length === 0) {
+    return {
+      syncedCount: 0,
+      createdLedgerEntries: [],
+      updatedReimbursements: reimbRows,
+    };
+  }
+
+  const fallbackCategoryId = opts?.categories?.length
+    ? resolveFallbackReimburseCategoryId(opts.categories)
+    : await resolveLiveFallbackReimburseCategoryId();
+
+  const createdLedgerEntries: FaLedgerEntry[] = [];
+  const updatedById = new Map<string, FaReimbursement>();
+
+  for (const claim of candidates) {
+    const categoryId = claim.approvedCategoryId?.trim() || fallbackCategoryId;
+    const ledger = await saveLedgerEntry({
+      id: accruedLedgerIdForReimbursement(claim.id),
+      date: claim.date,
+      description: claim.description.trim(),
+      categoryId,
+      entryType: 'expense',
+      quantity: claim.quantity,
+      amount: claim.amount,
+      source: 'reimbursement',
+      sourceId: claim.id,
+      createdBy: claim.approvedBy || claim.payerName || null,
+    });
+    createdLedgerEntries.push(ledger);
+
+    const { data, error } = await supabase
+      .from('fa_reimbursements')
+      .update({ ledger_entry_id: ledger.id })
+      .eq('id', claim.id)
+      .select('*')
+      .single();
+    if (error) throw new Error(error.message);
+    updatedById.set(claim.id, map(data));
+  }
+
+  return {
+    syncedCount: createdLedgerEntries.length,
+    createdLedgerEntries,
+    updatedReimbursements: reimbRows.map((r) => updatedById.get(r.id) ?? r),
+  };
 }
 
 /** True when company has repaid the advance and the claim should leave the active list. */
@@ -194,13 +383,23 @@ export function isReimbursementMovedToLedger(row: FaReimbursement): boolean {
 /** Marker stored in repayment_proof_url when repaid in cash (no slip file). */
 export const CASH_REPAYMENT_MARKER = 'cash';
 
+/** Marker stored in repayment_proof_url when repaid by bank transfer without attaching a slip file. */
+export const TRANSFER_REPAYMENT_MARKER = 'transfer';
+
 export function isCashRepayment(row: FaReimbursement): boolean {
   return row.repaymentProofUrl === CASH_REPAYMENT_MARKER;
 }
 
+export function isTransferWithoutSlipRepayment(row: FaReimbursement): boolean {
+  return (
+    row.repaymentProofUrl === TRANSFER_REPAYMENT_MARKER ||
+    (!row.repaymentProofUrl && Boolean(row.repaidAt))
+  );
+}
+
 export async function markReimbursementRepaid(input: {
   id: string;
-  method: 'slip' | 'cash';
+  method: 'slip' | 'transfer' | 'cash';
   proofUrl?: string | null;
 }): Promise<FaReimbursement> {
   if (input.method === 'slip' && !input.proofUrl) {
@@ -227,7 +426,7 @@ export async function markReimbursementRepaid(input: {
   if (!ledgerEntryId) {
     const ledger = await saveLedgerEntry({
       date: claim.date,
-      description: `เบิกสำรองจ่าย: ${claim.description} (${claim.payerName})`,
+      description: claim.description.trim(),
       categoryId: claim.approvedCategoryId,
       entryType: 'expense',
       quantity: claim.quantity,
@@ -239,7 +438,12 @@ export async function markReimbursementRepaid(input: {
     ledgerEntryId = ledger.id;
   }
 
-  const proofValue = input.method === 'cash' ? CASH_REPAYMENT_MARKER : input.proofUrl!;
+  const proofValue =
+    input.method === 'cash'
+      ? CASH_REPAYMENT_MARKER
+      : input.method === 'transfer'
+        ? input.proofUrl || TRANSFER_REPAYMENT_MARKER
+        : input.proofUrl!;
 
   const { data, error } = await supabase
     .from('fa_reimbursements')
@@ -264,7 +468,7 @@ export async function attachRepaymentProof(input: {
 
 export async function markReimbursementsRepaidBatch(input: {
   ids: string[];
-  method: 'slip' | 'cash';
+  method: 'slip' | 'transfer' | 'cash';
   proofUrl?: string | null;
 }): Promise<FaReimbursement[]> {
   const uniqueIds = [...new Set(input.ids.filter(Boolean))];

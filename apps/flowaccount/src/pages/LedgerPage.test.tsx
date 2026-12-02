@@ -11,6 +11,7 @@ const saveLedgerEntry = vi.fn();
 const deleteLedgerEntry = vi.fn();
 const updateLedgerEntryPaidBy = vi.fn();
 const updateLedgerEntrySourceId = vi.fn();
+const updateLedgerEntryCategory = vi.fn();
 const listPayrollLedgerEntries = vi.fn();
 const updatePayrollLedgerPaidBy = vi.fn();
 const listExcavatorLedgerEntries = vi.fn();
@@ -20,8 +21,10 @@ const hideCategoryForMonth = vi.fn();
 const restoreCategoryForMonth = vi.fn();
 const listPayers = vi.fn();
 const listReimbursements = vi.fn();
+const syncAccruedPayerReimbursements = vi.fn();
 const syncLedgerEntryToReimbursement = vi.fn();
 const detachOrDeleteLinkedReimbursement = vi.fn();
+const updateReimbursementCategory = vi.fn();
 const listCategories = vi.fn();
 const saveCategory = vi.fn();
 const updateCategory = vi.fn();
@@ -43,6 +46,7 @@ vi.mock('../data/ledger', () => ({
   deleteLedgerEntry: (...args: unknown[]) => deleteLedgerEntry(...args),
   updateLedgerEntryPaidBy: (...args: unknown[]) => updateLedgerEntryPaidBy(...args),
   updateLedgerEntrySourceId: (...args: unknown[]) => updateLedgerEntrySourceId(...args),
+  updateLedgerEntryCategory: (...args: unknown[]) => updateLedgerEntryCategory(...args),
 }));
 
 vi.mock('../data/payrollLedger', () => ({
@@ -67,9 +71,11 @@ vi.mock('../data/payers', () => ({
 
 vi.mock('../data/reimbursements', () => ({
   listReimbursements: (...args: unknown[]) => listReimbursements(...args),
+  syncAccruedPayerReimbursements: (...args: unknown[]) => syncAccruedPayerReimbursements(...args),
   syncLedgerEntryToReimbursement: (...args: unknown[]) => syncLedgerEntryToReimbursement(...args),
   detachOrDeleteLinkedReimbursement: (...args: unknown[]) =>
     detachOrDeleteLinkedReimbursement(...args),
+  updateReimbursementCategory: (...args: unknown[]) => updateReimbursementCategory(...args),
 }));
 
 vi.mock('../data/categories', async () => {
@@ -134,15 +140,25 @@ describe('LedgerPage category management', () => {
     listExcavatorLedgerEntries.mockImplementation(async () => excavatorDb);
     updateLedgerEntryPaidBy.mockReset();
     updateLedgerEntrySourceId.mockReset();
+    updateLedgerEntryCategory.mockReset();
     updatePayrollLedgerPaidBy.mockReset();
     updateExcavatorLedgerPaidBy.mockReset();
     listMonthHiddenCategories.mockImplementation(async () => ({ ...hiddenByMonthDb }));
     listPayers.mockImplementation(async () => [...payersDb]);
     listReimbursements.mockImplementation(async () => [...reimbursementsDb]);
+    syncAccruedPayerReimbursements.mockReset();
+    syncAccruedPayerReimbursements.mockImplementation(
+      async (opts?: { reimbursements?: FaReimbursement[] }) => ({
+        syncedCount: 0,
+        createdLedgerEntries: [],
+        updatedReimbursements: opts?.reimbursements ?? [],
+      }),
+    );
     syncLedgerEntryToReimbursement.mockReset();
     syncLedgerEntryToReimbursement.mockResolvedValue(null);
     detachOrDeleteLinkedReimbursement.mockReset();
     detachOrDeleteLinkedReimbursement.mockResolvedValue(undefined);
+    updateReimbursementCategory.mockReset();
     hideCategoryForMonth.mockReset();
     hideCategoryForMonth.mockImplementation(async (mKey: string, catId: string) => {
       const cur = new Set(hiddenByMonthDb[mKey] || []);
@@ -574,11 +590,13 @@ describe('LedgerPage category management', () => {
 
     renderLedger('/ledger?month=2026-08');
     await waitFor(() => {
-      expect(screen.getByText('เบิกสำรองจ่าย: ซื้อสายไฟ (ก้อปปี้)')).toBeInTheDocument();
+      expect(screen.getByText('ซื้อสายไฟ')).toBeInTheDocument();
     });
+    expect(screen.queryByText('เบิกสำรองจ่าย: ซื้อสายไฟ (ก้อปปี้)')).not.toBeInTheDocument();
+    expect(screen.queryByText('เบิกสำรองจ่าย: ซื้อสายไฟ')).not.toBeInTheDocument();
 
     // Reimbursement row displays ก้อปปี้ in ผู้จ่าย column and links to /reimbursements
-    const reimbRow = screen.getByText('เบิกสำรองจ่าย: ซื้อสายไฟ (ก้อปปี้)').closest('tr')!;
+    const reimbRow = screen.getByText('ซื้อสายไฟ').closest('tr')!;
     expect(within(reimbRow).getByText('ก้อปปี้')).toBeInTheDocument();
     expect(within(reimbRow).getByRole('link', { name: 'เบิกสำรองจ่าย →' })).toHaveAttribute(
       'href',
@@ -622,7 +640,7 @@ describe('LedgerPage category management', () => {
     // Filter by ผู้จ่าย = ก้อปปี้ shows only the 450 baht row
     const payerFilter = screen.getByLabelText('เลือกผู้จ่ายเพื่อกรองตาราง');
     await user.selectOptions(payerFilter, 'id:payer-1');
-    expect(screen.getByText('เบิกสำรองจ่าย: ซื้อสายไฟ (ก้อปปี้)')).toBeInTheDocument();
+    expect(screen.getByText('ซื้อสายไฟ')).toBeInTheDocument();
     expect(screen.queryByText('ซื้อข้าวเที่ยง')).not.toBeInTheDocument();
     expect(screen.queryByText('เติมน้ำมัน')).not.toBeInTheDocument();
     expect(screen.getByLabelText('ยอดรายจ่าย')).toHaveTextContent('450');
@@ -963,6 +981,124 @@ describe('LedgerPage category management', () => {
     expect(screen.queryByLabelText('หมายเหตุยอดผู้สำรองจ่ายที่ยังไม่รวม')).not.toBeInTheDocument();
   });
 
+  it('includes unpaid expenses of ก้อปปี้ and พี่กั้ง in total expenses immediately and auto-syncs their unlinked claims', async () => {
+    payersDb = [
+      { id: 'payer-1', name: 'ก้อปปี้', shareToken: 'tok-1', inactive: false },
+      { id: 'payer-2', name: 'พี่เก๋', shareToken: 'tok-2', inactive: false },
+      { id: 'payer-3', name: 'พี่กั้ง', shareToken: 'tok-3', inactive: false },
+    ];
+    reimbursementsDb = [
+      {
+        id: 'reimb-copy-pending',
+        date: '2026-08-03',
+        payerId: 'payer-1',
+        payerName: 'ก้อปปี้',
+        description: 'เหล็กแผ่นลาย 2 มม.',
+        quantity: 1,
+        amount: 2200,
+        status: 'pending',
+        approvedCategoryId: null,
+        ledgerEntryId: null,
+      },
+      {
+        id: 'reimb-led-led-pkang',
+        date: '2026-08-06',
+        payerId: 'payer-3',
+        payerName: 'พี่กั้ง',
+        description: 'คลังน้ำมันลำปาง',
+        quantity: 1,
+        amount: 5000,
+        status: 'approved',
+        approvedCategoryId: 'cat-fuel',
+        ledgerEntryId: 'led-pkang',
+        repaidAt: null,
+      },
+      {
+        id: 'reimb-led-led-kae',
+        date: '2026-08-08',
+        payerId: 'payer-2',
+        payerName: 'พี่เก๋',
+        description: 'ซื้อน้ำดื่ม',
+        quantity: 1,
+        amount: 400,
+        status: 'approved',
+        approvedCategoryId: 'cat-supplies',
+        ledgerEntryId: 'led-kae',
+        repaidAt: null,
+      },
+    ];
+    entriesDb = [
+      {
+        id: 'led-inc',
+        date: '2026-08-01',
+        description: 'รายรับงวดงาน',
+        categoryId: 'cat-income',
+        entryType: 'income',
+        quantity: 1,
+        amount: 20000,
+        source: 'manual',
+      },
+      {
+        id: 'led-pkang',
+        date: '2026-08-06',
+        description: 'คลังน้ำมันลำปาง',
+        categoryId: 'cat-fuel',
+        entryType: 'expense',
+        quantity: 1,
+        amount: 5000,
+        source: 'manual',
+        sourceId: 'payer:{"payerId":"payer-3","payerName":"พี่กั้ง"}',
+      },
+      {
+        id: 'led-kae',
+        date: '2026-08-08',
+        description: 'ซื้อน้ำดื่ม',
+        categoryId: 'cat-supplies',
+        entryType: 'expense',
+        quantity: 1,
+        amount: 400,
+        source: 'manual',
+        sourceId: 'payer:{"payerId":"payer-2","payerName":"พี่เก๋"}',
+      },
+    ];
+
+    syncAccruedPayerReimbursements.mockResolvedValueOnce({
+      syncedCount: 1,
+      createdLedgerEntries: [
+        {
+          id: 'led-reimb-reimb-copy-pending',
+          date: '2026-08-03',
+          description: 'เหล็กแผ่นลาย 2 มม.',
+          categoryId: 'cat-supplies',
+          entryType: 'expense',
+          quantity: 1,
+          amount: 2200,
+          source: 'reimbursement',
+          sourceId: 'reimb-copy-pending',
+        },
+      ],
+      updatedReimbursements: reimbursementsDb.map((r) =>
+        r.id === 'reimb-copy-pending'
+          ? { ...r, ledgerEntryId: 'led-reimb-reimb-copy-pending' }
+          : r,
+      ),
+    });
+
+    renderLedger('/ledger?month=2026-08');
+    await waitFor(() => {
+      expect(screen.getByText('เหล็กแผ่นลาย 2 มม.')).toBeInTheDocument();
+    });
+
+    // ก้อปปี้ (2,200) + พี่กั้ง (5,000) = 7,200 INCLUDED in ยอดรายจ่าย; พี่เก๋ (400) EXCLUDED until repaid!
+    expect(screen.getByLabelText('ยอดรายรับ')).toHaveTextContent('20,000');
+    expect(screen.getByLabelText('ยอดรายจ่าย')).toHaveTextContent('7,200');
+    expect(screen.getByLabelText('ยอดคงเหลือสุทธิ')).toHaveTextContent('+12,800');
+
+    const note = screen.getByLabelText('หมายเหตุยอดผู้สำรองจ่ายที่ยังไม่รวม');
+    expect(note).toHaveTextContent('1 รายการ');
+    expect(note).toHaveTextContent('400');
+  });
+
   it('allows selecting and clearing ผู้จ่าย inline on manual expense rows without opening edit modal, syncing reimbursement and balance live', async () => {
     const user = userEvent.setup();
     entriesDb = [
@@ -1092,5 +1228,188 @@ describe('LedgerPage category management', () => {
     await waitFor(() => {
       expect((screen.getByLabelText('ผู้จ่าย เติมน้ำมัน') as HTMLSelectElement).value).toBe('id:payer-1');
     });
+  });
+
+  it('allows editing หมวดหมู่ inline on reimbursement and manual rows, keeps derived rows read-only, and works while filtered by category', async () => {
+    const user = userEvent.setup();
+    reimbursementsDb = [
+      {
+        id: 'reimb-1',
+        date: '2026-08-10',
+        payerId: 'payer-1',
+        payerName: 'ก้อปปี้',
+        description: 'หน่อกล้วย',
+        quantity: 12,
+        amount: 1350,
+        status: 'approved',
+        approvedCategoryId: 'cat-supplies',
+        ledgerEntryId: 'led-reimb-1',
+        repaidAt: '2026-08-11T00:00:00Z',
+      },
+    ];
+    entriesDb = [
+      {
+        id: 'led-1',
+        date: '2026-08-05',
+        description: 'เติมน้ำมัน',
+        categoryId: 'cat-fuel',
+        entryType: 'expense',
+        quantity: 1,
+        amount: 1200,
+        source: 'manual',
+      },
+      {
+        id: 'led-reimb-1',
+        date: '2026-08-10',
+        description: 'เบิกสำรองจ่าย: หน่อกล้วย (ก้อปปี้)',
+        categoryId: 'cat-supplies',
+        entryType: 'expense',
+        quantity: 12,
+        amount: 1350,
+        source: 'reimbursement',
+        sourceId: 'reimb-1',
+      },
+    ];
+    payrollDb = [
+      {
+        id: 'payroll-live-2026-08-monthly',
+        date: '2026-08-31',
+        description: 'เงินเดือนพนักงานประจำรายเดือน · 2 คน',
+        categoryId: 'cat-salary',
+        entryType: 'expense',
+        quantity: 2,
+        amount: 50000,
+        source: 'payroll',
+        sourceId: 'payroll-live:2026-08:monthly',
+      },
+    ];
+
+    updateReimbursementCategory.mockImplementation(
+      async ({ id, categoryId, ledgerEntryId }: { id: string; categoryId: string; ledgerEntryId?: string | null }) => {
+        reimbursementsDb = reimbDbUpdate(reimbursementsDb, id, categoryId);
+        if (ledgerEntryId) {
+          entriesDb = entriesDb.map((e) => (e.id === ledgerEntryId ? { ...e, categoryId } : e));
+        }
+        return reimbursementsDb.find((r) => r.id === id)!;
+      },
+    );
+    updateLedgerEntryCategory.mockImplementation(async (id: string, categoryId: string) => {
+      entriesDb = entriesDb.map((e) => (e.id === id ? { ...e, categoryId } : e));
+    });
+
+    function reimbDbUpdate(rows: FaReimbursement[], id: string, categoryId: string) {
+      return rows.map((r) => (r.id === id ? { ...r, approvedCategoryId: categoryId } : r));
+    }
+
+    renderLedger('/ledger?month=2026-08');
+    await waitFor(() => {
+      expect(screen.getByText('หน่อกล้วย')).toBeInTheDocument();
+    });
+
+    // Derived payroll row stays read-only (no category select)
+    expect(
+      screen.queryByLabelText('หมวดหมู่ เงินเดือนพนักงานประจำรายเดือน · 2 คน'),
+    ).not.toBeInTheDocument();
+
+    // Change reimbursement row category inline -> syncs both fa_reimbursements and fa_ledger_entries
+    const reimbCatSelect = screen.getByLabelText(
+      'หมวดหมู่ หน่อกล้วย',
+    ) as HTMLSelectElement;
+    expect(reimbCatSelect.value).toBe('cat-supplies');
+
+    await user.selectOptions(reimbCatSelect, 'cat-fuel');
+    await waitFor(() => {
+      expect(updateReimbursementCategory).toHaveBeenCalledWith({
+        id: 'reimb-1',
+        categoryId: 'cat-fuel',
+        ledgerEntryId: 'led-reimb-1',
+      });
+    });
+    await waitFor(() => {
+      expect(
+        (screen.getByLabelText('หมวดหมู่ หน่อกล้วย') as HTMLSelectElement)
+          .value,
+      ).toBe('cat-fuel');
+    });
+
+    // Filter by cat-fuel -> category column remains visible and editable so misclassified items can be moved out
+    await user.selectOptions(screen.getByLabelText('เลือกหมวดหมู่เพื่อกรองตาราง'), 'cat-fuel');
+    expect(screen.getByText('เติมน้ำมัน')).toBeInTheDocument();
+    expect(screen.getByText('หน่อกล้วย')).toBeInTheDocument();
+
+    await user.selectOptions(screen.getByLabelText('หมวดหมู่ เติมน้ำมัน'), 'cat-supplies');
+    await waitFor(() => {
+      expect(updateLedgerEntryCategory).toHaveBeenCalledWith('led-1', 'cat-supplies');
+    });
+    await waitFor(() => {
+      expect(screen.queryByText('เติมน้ำมัน')).not.toBeInTheDocument();
+    });
+  });
+
+  it('reverts optimistic category selection and displays an error when inline category update fails', async () => {
+    const user = userEvent.setup();
+    updateLedgerEntryCategory.mockRejectedValueOnce(new Error('อัปเดตฐานข้อมูลไม่สำเร็จ'));
+
+    renderLedger('/ledger?month=2026-08');
+    await waitFor(() => {
+      expect(screen.getByText('เติมน้ำมัน')).toBeInTheDocument();
+    });
+
+    const catSelect = screen.getByLabelText('หมวดหมู่ เติมน้ำมัน') as HTMLSelectElement;
+    expect(catSelect.value).toBe('cat-fuel');
+
+    await user.selectOptions(catSelect, 'cat-supplies');
+
+    await waitFor(() => {
+      expect(screen.getByText('อัปเดตฐานข้อมูลไม่สำเร็จ')).toBeInTheDocument();
+    });
+    expect((screen.getByLabelText('หมวดหมู่ เติมน้ำมัน') as HTMLSelectElement).value).toBe('cat-fuel');
+  });
+
+  it('separates project categories into กลุ่มโครงการ / พื้นที่ optgroup and renders quick project filter pills', async () => {
+    const user = userEvent.setup();
+    categoriesDb = [
+      { id: 'cat-income', name: 'รายรับจากการขาย', kind: 'income', archived: false, sortOrder: 10 },
+      { id: 'cat-fuel', name: 'น้ำมันรถ', kind: 'expense', archived: false, sortOrder: 20 },
+      { id: 'cat-tansa', name: 'โครงการต้นสา', kind: 'expense', archived: false, sortOrder: 260 },
+      { id: 'cat-ban-pkang', name: 'บ้านพี่กั้ง', kind: 'expense', archived: false, sortOrder: 190 },
+      { id: 'cat-mae-suk', name: 'แม่สุข', kind: 'expense', archived: false, sortOrder: 200 },
+    ];
+    entriesDb = [
+      ...entriesDb,
+      {
+        id: 'led-tansa-1',
+        date: '2026-08-18',
+        description: 'ค่าดินถมโครงการต้นสา',
+        categoryId: 'cat-tansa',
+        entryType: 'expense',
+        quantity: 1,
+        amount: 9500,
+        source: 'manual',
+      },
+    ];
+
+    renderLedger('/ledger?month=2026-08');
+    await waitFor(() => {
+      expect(screen.getByText('ค่าดินถมโครงการต้นสา')).toBeInTheDocument();
+    });
+
+    const filterSelect = screen.getByLabelText('เลือกหมวดหมู่เพื่อกรองตาราง');
+    const optgroups = Array.from(filterSelect.querySelectorAll('optgroup'));
+    expect(optgroups.map((g) => g.label)).toEqual([
+      '── รายรับ ──',
+      '── กลุ่มโครงการ / พื้นที่ ──',
+      '── รายจ่ายทั่วไป ──',
+    ]);
+    expect(Array.from(optgroups[1].querySelectorAll('option')).map((o) => o.textContent)).toEqual([
+      'โครงการต้นสา',
+      'บ้านพี่กั้ง',
+      'แม่สุข',
+    ]);
+
+    // Clicking quick project pill filters immediately in 1 click
+    await user.click(screen.getByRole('button', { name: 'กรองเฉพาะโครงการ โครงการต้นสา' }));
+    expect(screen.getByText('ค่าดินถมโครงการต้นสา')).toBeInTheDocument();
+    expect(screen.queryByText('เติมน้ำมัน')).not.toBeInTheDocument();
   });
 });

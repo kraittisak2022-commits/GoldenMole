@@ -115,13 +115,13 @@ export default function ReceiptGalleryModal({
               <p className="text-xs text-muted">{formatFileSize(active.sizeBytes)}</p>
             ) : null}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {isExternal && active ? (
               <a
                 href={active.url}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex min-h-10 items-center gap-1.5 rounded-DEFAULT border border-border bg-surface px-3.5 py-2 text-sm font-medium text-ink transition-colors hover:bg-slate-50"
+                className="inline-flex min-h-11 items-center gap-1.5 rounded-DEFAULT border border-border bg-surface px-3.5 py-2 text-sm font-medium text-ink transition-colors hover:bg-slate-50"
               >
                 <ExternalLink size={15} aria-hidden />
                 {active.driveFileId ? 'เปิดใน Google Drive' : 'เปิดไฟล์เต็ม'}
@@ -130,7 +130,7 @@ export default function ReceiptGalleryModal({
             <button
               type="button"
               onClick={onClose}
-              className="inline-flex min-h-10 cursor-pointer items-center rounded-DEFAULT bg-ink px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-slate-800"
+              className="inline-flex min-h-11 cursor-pointer items-center rounded-DEFAULT bg-ink px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-slate-800"
             >
               ปิด
             </button>
@@ -167,7 +167,7 @@ export default function ReceiptGalleryModal({
                   type="button"
                   aria-label="รูปก่อนหน้า"
                   onClick={() => setIndex((prev) => (prev - 1 + receipts.length) % receipts.length)}
-                  className="absolute left-2 top-1/2 flex h-10 w-10 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-white/90 text-ink shadow-sm ring-1 ring-slate-200 transition hover:bg-white"
+                  className="absolute left-2 top-1/2 flex h-11 w-11 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-white/90 text-ink shadow-sm ring-1 ring-slate-200 transition hover:bg-white"
                 >
                   <ChevronLeft size={20} aria-hidden />
                 </button>
@@ -175,7 +175,7 @@ export default function ReceiptGalleryModal({
                   type="button"
                   aria-label="รูปถัดไป"
                   onClick={() => setIndex((prev) => (prev + 1) % receipts.length)}
-                  className="absolute right-2 top-1/2 flex h-10 w-10 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-white/90 text-ink shadow-sm ring-1 ring-slate-200 transition hover:bg-white"
+                  className="absolute right-2 top-1/2 flex h-11 w-11 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-white/90 text-ink shadow-sm ring-1 ring-slate-200 transition hover:bg-white"
                 >
                   <ChevronRight size={20} aria-hidden />
                 </button>

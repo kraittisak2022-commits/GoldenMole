@@ -1,18 +1,9 @@
-import { FormEvent, useId, useState } from 'react';
+import { FormEvent, KeyboardEvent, useId, useRef, useState } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
-import { Check, Eye, EyeOff, Loader2, Lock, User } from 'lucide-react';
+import { AlertCircle, Check, Eye, EyeOff, Loader2, Lock, User } from 'lucide-react';
 import { SignInError } from '../auth/adminAuthService';
 import { useAuth } from '../auth/AuthProvider';
-import Button from '../components/ui/Button';
-import Card from '../components/ui/Card';
-import Field from '../components/ui/Field';
-import Input from '../components/ui/Input';
 import LoginAmbient from './login/LoginAmbient';
-import LoginHeroPanel from './login/LoginHeroPanel';
-
-function inputFillPct(value: string, maxChars = 28) {
-  return Math.min(100, (value.length / maxChars) * 100);
-}
 
 export default function LoginPage() {
   const { status, signIn } = useAuth();
@@ -24,6 +15,9 @@ export default function LoginPage() {
   const passwordId = useId();
   const formErrorId = useId();
 
+  const usernameRef = useRef<HTMLInputElement>(null);
+  const passwordRef = useRef<HTMLInputElement>(null);
+
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -31,30 +25,42 @@ export default function LoginPage() {
   const [isLoading, setIsLoading] = useState(false);
   const [succeeded, setSucceeded] = useState(false);
   const [shake, setShake] = useState(false);
-  const [userKeyBurst, setUserKeyBurst] = useState(0);
-  const [passKeyBurst, setPassKeyBurst] = useState(0);
 
   if (status === 'authenticated') {
     return <Navigate to={from} replace />;
   }
+
+  const busy = isLoading || succeeded;
 
   const triggerShake = () => {
     setShake(true);
     window.setTimeout(() => setShake(false), 560);
   };
 
+  const handleUsernameKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter' && !password) {
+      e.preventDefault();
+      passwordRef.current?.focus();
+    }
+  };
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (busy) return;
     setError('');
     setIsLoading(true);
     try {
       await signIn(username, password);
       setSucceeded(true);
-      await new Promise((resolve) => window.setTimeout(resolve, 250));
+      await new Promise((resolve) => window.setTimeout(resolve, 220));
       navigate(from, { replace: true });
     } catch (err) {
       if (err instanceof SignInError) {
         setError(err.message);
+        if (err.code === 'empty_fields') {
+          if (!username.trim()) usernameRef.current?.focus();
+          else passwordRef.current?.focus();
+        }
       } else {
         setError('เกิดข้อผิดพลาด กรุณาลองใหม่');
       }
@@ -65,176 +71,167 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="relative flex min-h-screen min-h-[100dvh] overflow-hidden bg-page">
+    <div className="relative flex min-h-screen min-h-[100dvh] flex-col items-center justify-center bg-[#0B1626] px-4 py-6 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:px-6">
       <LoginAmbient />
 
-      <div className="relative z-10 flex w-full flex-col md:flex-row">
-        <aside className="relative border-b border-border/60 md:w-[46%] md:min-h-[100dvh] md:border-b-0 md:border-r md:border-border/50">
-          <LoginHeroPanel />
-        </aside>
+      <main className="relative z-10 w-full max-w-[400px] animate-login-enter">
+        <div className={shake ? 'animate-login-shake' : undefined}>
+          <section className="rounded-[20px] bg-white p-6 shadow-[0_24px_60px_-15px_rgba(2,6,23,0.65)] ring-1 ring-white/15 sm:p-8">
+            <div className="mb-7 flex flex-col items-center text-center">
+              <div
+                className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#0F172A] text-white shadow-sm ring-1 ring-[#C5A55A]/45"
+                aria-hidden
+              >
+                <Lock className="h-5 w-5" strokeWidth={2} />
+              </div>
+              <h1 className="mt-4 text-[22px] font-semibold tracking-tight text-ink">
+                เข้าสู่ระบบ
+              </h1>
+            </div>
 
-        <main className="relative flex flex-1 items-center justify-center px-4 py-8 sm:px-8 md:py-12">
-          <div className="w-full max-w-md animate-login-enter" style={{ animationDelay: '120ms' }}>
-            <div className={shake ? 'animate-login-shake' : undefined}>
-              <div className="mb-6 md:mb-8">
-                <p className="text-xs font-medium uppercase tracking-wider text-muted md:hidden">
-                  เข้าสู่ระบบ
-                </p>
-                <h2 className="mt-1 text-2xl font-semibold tracking-tight text-ink">
-                  ยินดีต้อนรับกลับ
-                </h2>
-                <p className="mt-1.5 text-sm text-muted">
-                  กรอกชื่อผู้ใช้และรหัสผ่าน SuperAdmin เพื่อดำเนินการต่อ
-                </p>
+            <form
+              onSubmit={handleSubmit}
+              className="space-y-4 sm:space-y-5"
+              noValidate
+              aria-busy={busy}
+            >
+              <div className="space-y-1.5">
+                <label
+                  htmlFor={usernameId}
+                  className="block text-sm font-medium text-ink"
+                >
+                  ชื่อผู้ใช้
+                </label>
+                <div className="group relative">
+                  <span
+                    className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 transition-colors duration-200 group-focus-within:text-accent"
+                    aria-hidden
+                  >
+                    <User className="h-[18px] w-[18px]" />
+                  </span>
+                  <input
+                    ref={usernameRef}
+                    id={usernameId}
+                    name="username"
+                    type="text"
+                    autoComplete="username"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    enterKeyHint="next"
+                    placeholder="กรอกชื่อผู้ใช้"
+                    value={username}
+                    onChange={(e) => {
+                      setUsername(e.target.value);
+                      if (error) setError('');
+                    }}
+                    onKeyDown={handleUsernameKeyDown}
+                    aria-invalid={!!error}
+                    aria-describedby={error ? formErrorId : undefined}
+                    disabled={busy}
+                    className={`h-12 w-full rounded-xl border bg-slate-50/80 pl-11 pr-3.5 text-base text-ink placeholder:text-slate-400 transition-all duration-200 focus:bg-white focus:outline-none focus:ring-4 disabled:cursor-not-allowed disabled:opacity-60 ${
+                      error
+                        ? 'border-destructive focus:border-destructive focus:ring-red-500/15'
+                        : 'border-slate-200 hover:border-slate-300 focus:border-accent focus:ring-sky-600/15'
+                    }`}
+                  />
+                </div>
               </div>
 
-              <Card className="relative overflow-hidden shadow-sm shadow-slate-200/60">
-                <div
-                  className="h-1 w-full animate-login-shimmer"
-                  style={{
-                    backgroundImage:
-                      'linear-gradient(90deg, transparent, var(--color-accent), var(--color-gold), var(--color-accent), transparent)',
-                    backgroundSize: '200% 100%',
-                  }}
-                  aria-hidden
-                />
-
-                <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden>
-                  <div className="absolute left-0 right-0 h-px bg-gradient-to-r from-transparent via-accent/20 to-transparent animate-login-scan" />
-                </div>
-
-                <form
-                  onSubmit={handleSubmit}
-                  className="relative flex flex-col gap-5 p-6 sm:p-8"
-                  noValidate
-                  aria-busy={isLoading || succeeded}
+              <div className="space-y-1.5">
+                <label
+                  htmlFor={passwordId}
+                  className="block text-sm font-medium text-ink"
                 >
-                  <Field id={usernameId} label="ชื่อผู้ใช้">
-                    <div className="group relative">
-                      {userKeyBurst > 0 ? (
-                        <div
-                          key={userKeyBurst}
-                          className="pointer-events-none absolute inset-0 z-[1] rounded-DEFAULT animate-login-keystroke"
-                          aria-hidden
-                        />
-                      ) : null}
-                      <span className="pointer-events-none absolute left-3 top-1/2 z-[2] -translate-y-1/2 text-muted transition-colors duration-200 group-focus-within:text-accent">
-                        <span key={userKeyBurst} className="inline-flex login-icon-typing">
-                          <User size={16} aria-hidden />
-                        </span>
-                      </span>
-                      <Input
-                        id={usernameId}
-                        name="username"
-                        autoComplete="username"
-                        placeholder="ชื่อผู้ใช้"
-                        value={username}
-                        onChange={(e) => setUsername(e.target.value)}
-                        onKeyDown={() => setUserKeyBurst((k) => k + 1)}
-                        invalid={!!error}
-                        aria-invalid={!!error}
-                        aria-describedby={error ? formErrorId : undefined}
-                        disabled={isLoading || succeeded}
-                        className="pl-10"
-                      />
-                      <div className="mt-1.5 h-0.5 overflow-hidden rounded-full bg-border/60" aria-hidden>
-                        <div
-                          className={`h-full origin-left rounded-full bg-accent/70 transition-[width] duration-200 ease-out ${
-                            username.length > 0 ? 'login-input-bar-pulse' : ''
-                          }`}
-                          style={{ width: `${inputFillPct(username)}%` }}
-                        />
-                      </div>
-                    </div>
-                  </Field>
-
-                  <Field id={passwordId} label="รหัสผ่าน">
-                    <div className="group relative">
-                      {passKeyBurst > 0 ? (
-                        <div
-                          key={passKeyBurst}
-                          className="pointer-events-none absolute inset-0 z-[1] rounded-DEFAULT animate-login-keystroke"
-                          aria-hidden
-                        />
-                      ) : null}
-                      <span className="pointer-events-none absolute left-3 top-1/2 z-[2] -translate-y-1/2 text-muted transition-colors duration-200 group-focus-within:text-accent">
-                        <span key={passKeyBurst} className="inline-flex login-icon-typing">
-                          <Lock size={16} aria-hidden />
-                        </span>
-                      </span>
-                      <Input
-                        id={passwordId}
-                        name="password"
-                        type={showPassword ? 'text' : 'password'}
-                        autoComplete="current-password"
-                        placeholder="รหัสผ่าน"
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        onKeyDown={() => setPassKeyBurst((k) => k + 1)}
-                        invalid={!!error}
-                        aria-invalid={!!error}
-                        aria-describedby={error ? formErrorId : undefined}
-                        disabled={isLoading || succeeded}
-                        className="pl-10 pr-11"
-                      />
-                      <button
-                        type="button"
-                        className="absolute right-2 top-1/2 z-[2] flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-DEFAULT text-muted transition-colors hover:bg-slate-100 hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
-                        onClick={() => setShowPassword((visible) => !visible)}
-                        disabled={isLoading || succeeded}
-                        aria-label={showPassword ? 'ซ่อนรหัสผ่าน' : 'แสดงรหัสผ่าน'}
-                        aria-pressed={showPassword}
-                      >
-                        {showPassword ? (
-                          <EyeOff size={16} aria-hidden />
-                        ) : (
-                          <Eye size={16} aria-hidden />
-                        )}
-                      </button>
-                      <div className="mt-1.5 h-0.5 overflow-hidden rounded-full bg-border/60" aria-hidden>
-                        <div
-                          className={`h-full origin-left rounded-full bg-accent/70 transition-[width] duration-200 ease-out ${
-                            password.length > 0 ? 'login-input-bar-pulse' : ''
-                          }`}
-                          style={{ width: `${inputFillPct(password)}%` }}
-                        />
-                      </div>
-                    </div>
-                  </Field>
-
-                  {error ? (
-                    <p id={formErrorId} role="alert" className="text-sm text-destructive">
-                      {error}
-                    </p>
-                  ) : null}
-
-                  <Button
-                    type="submit"
-                    className="login-btn-shine w-full"
-                    disabled={isLoading || succeeded}
+                  รหัสผ่าน
+                </label>
+                <div className="group relative">
+                  <span
+                    className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 transition-colors duration-200 group-focus-within:text-accent"
+                    aria-hidden
                   >
-                    {succeeded ? (
-                      <>
-                        <Check size={16} aria-hidden />
-                        สำเร็จ
-                      </>
-                    ) : isLoading ? (
-                      <>
-                        <Loader2 size={16} className="animate-spin" aria-hidden />
-                        กำลังเข้าสู่ระบบ…
-                      </>
+                    <Lock className="h-[18px] w-[18px]" />
+                  </span>
+                  <input
+                    ref={passwordRef}
+                    id={passwordId}
+                    name="password"
+                    type={showPassword ? 'text' : 'password'}
+                    autoComplete="current-password"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    enterKeyHint="go"
+                    placeholder="กรอกรหัสผ่าน"
+                    value={password}
+                    onChange={(e) => {
+                      setPassword(e.target.value);
+                      if (error) setError('');
+                    }}
+                    aria-invalid={!!error}
+                    aria-describedby={error ? formErrorId : undefined}
+                    disabled={busy}
+                    className={`h-12 w-full rounded-xl border bg-slate-50/80 pl-11 pr-12 text-base text-ink placeholder:text-slate-400 transition-all duration-200 focus:bg-white focus:outline-none focus:ring-4 disabled:cursor-not-allowed disabled:opacity-60 ${
+                      error
+                        ? 'border-destructive focus:border-destructive focus:ring-red-500/15'
+                        : 'border-slate-200 hover:border-slate-300 focus:border-accent focus:ring-sky-600/15'
+                    }`}
+                  />
+                  <button
+                    type="button"
+                    className="absolute right-1 top-1/2 flex h-11 w-11 -translate-y-1/2 cursor-pointer items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-100 hover:text-ink active:bg-slate-200/70 disabled:cursor-not-allowed disabled:opacity-50"
+                    onClick={() => setShowPassword((visible) => !visible)}
+                    disabled={busy}
+                    aria-label={showPassword ? 'ซ่อนรหัสผ่าน' : 'แสดงรหัสผ่าน'}
+                    aria-pressed={showPassword}
+                  >
+                    {showPassword ? (
+                      <EyeOff className="h-[18px] w-[18px]" aria-hidden />
                     ) : (
-                      'เข้าสู่ระบบ'
+                      <Eye className="h-[18px] w-[18px]" aria-hidden />
                     )}
-                  </Button>
-                </form>
-              </Card>
+                  </button>
+                </div>
+              </div>
 
-              <p className="mt-6 text-center text-xs text-muted">สิทธิ์เฉพาะ SuperAdmin</p>
-            </div>
-          </div>
-        </main>
-      </div>
+              {error ? (
+                <div
+                  id={formErrorId}
+                  role="alert"
+                  className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50/90 px-3.5 py-2.5 text-sm text-red-700"
+                >
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+                  <span>{error}</span>
+                </div>
+              ) : null}
+
+              <button
+                type="submit"
+                disabled={busy}
+                className={`mt-1 flex min-h-[50px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl px-4 py-3 text-base font-medium text-white transition-all duration-150 focus-visible:outline-none focus-visible:ring-4 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-75 ${
+                  succeeded
+                    ? 'bg-emerald-600 shadow-[0_8px_20px_-6px_rgba(5,150,105,0.55)] focus-visible:ring-emerald-500/25'
+                    : 'bg-accent shadow-[0_10px_24px_-8px_rgba(3,105,161,0.6)] hover:bg-sky-800 focus-visible:ring-sky-600/30'
+                }`}
+              >
+                {succeeded ? (
+                  <>
+                    <Check className="h-[18px] w-[18px]" aria-hidden />
+                    เข้าสู่ระบบสำเร็จ
+                  </>
+                ) : isLoading ? (
+                  <>
+                    <Loader2 className="h-[18px] w-[18px] animate-spin" aria-hidden />
+                    กำลังเข้าสู่ระบบ…
+                  </>
+                ) : (
+                  'เข้าสู่ระบบ'
+                )}
+              </button>
+            </form>
+          </section>
+        </div>
+      </main>
     </div>
   );
 }

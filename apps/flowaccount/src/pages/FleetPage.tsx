@@ -2,16 +2,19 @@ import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 're
 import { Link, useSearchParams } from 'react-router-dom';
 import { Calendar, ExternalLink, RefreshCw } from 'lucide-react';
 import { calcFleetCost, calcFleetMargin } from '../calc/fleet';
+import { recordAuditLog } from '../data/auditLogs';
 import { listCategories } from '../data/categories';
 import { listEmployees } from '../data/employees';
 import { listFleetAssets, saveFleetAsset } from '../data/fleetAssets';
 import { createFleetLog, deleteFleetLog, listFleetLogs, upsertFleetLog } from '../data/fleetLogs';
 import { canSyncGoldenMoleFleetMonth, syncGoldenMoleFleetMonth } from '../data/goldenMoleFleet';
 import { listAllWorkPeriodSummaries } from '../data/workPeriodSummaries';
+import { diffFields, diffFleetLog } from '../lib/auditLog';
 import { resolveExcavatorMachinePaidBy } from '../lib/excavatorLedger';
 import {
   classifyFleetAsset,
   encodeFleetLogMeta,
+  getFleetLogHalf,
   getFleetLogMonth,
   getTruckTypeLabel,
   parseFleetLogMeta,
@@ -20,6 +23,7 @@ import { GOLDENMOLE_FLEET_SYNC_MIN_MONTH_KEY } from '../lib/goldenMoleFleet';
 import {
   collectMonthKeys,
   currentMonthKey,
+  formatThaiShortDate,
   defaultActiveMonth,
   formatMonthLabel,
   isMonthKey,
@@ -194,6 +198,14 @@ export default function FleetPage() {
     setSyncWarning('');
     try {
       const res = await syncGoldenMoleFleetMonth(monthKey, { mode: 'force' });
+      void recordAuditLog({
+        module: 'fleet',
+        operation: 'update',
+        entityLabel: `ดึงข้อมูลการใช้รถจากเว็บหลัก (${formatMonthLabel(monthKey)})`,
+        entityId: monthKey,
+        actor: user,
+        summary: `รถบรรทุก ${res.stats.truckDayRecords} วัน · รถแม็คโคร ${res.stats.excavatorDayRecords} วัน`,
+      });
       await reload({ silent: true, skipAutoSync: true });
       setSyncMessage(
         `ดึงข้อมูลการใช้รถจากเว็บหลักประจำเดือน ${formatMonthLabel(monthKey)} แล้ว · รถบรรทุก ${res.stats.truckDayRecords} วัน (${res.stats.activeTruckCount} คัน) · รถแม็คโคร ${res.stats.excavatorDayRecords} วัน (${res.stats.activeExcavatorCount} คัน)`,
@@ -249,6 +261,14 @@ export default function FleetPage() {
         costCategoryId,
         createdBy: user?.username,
       });
+      void recordAuditLog({
+        module: 'fleet',
+        operation: 'create',
+        entityLabel: `${asset.name} (${workDate})`,
+        entityId: log.id,
+        actor: user,
+        changes: diffFleetLog(null, log),
+      });
       setOpen(false);
       await reload({ silent: true, skipAutoSync: true });
       window.open(`/fleet/${log.id}/statement`, '_blank');
@@ -266,20 +286,63 @@ export default function FleetPage() {
     setBusy(true);
     setError('');
     try {
+      const beforeCost = input.existing?.totalCost ?? 0;
       if (input.nextCost <= 0 && input.existing) {
         await deleteFleetLog(input.existing.id);
+        void recordAuditLog({
+          module: 'fleet',
+          operation: 'delete',
+          entityLabel: `${input.truck.name} (วันที่ ${input.workDate})`,
+          entityId: input.existing.id,
+          actor: user,
+          changes: [{ field: 'ค่าเช่ารถรายวัน', before: `${formatMoney(beforeCost)} บาท`, after: 'ว่าง' }],
+        });
       } else if (input.nextCost > 0) {
         const ttype = getTruckTypeLabel(input.truck);
-        await upsertFleetLog({
+        const existingPeriodLogs = logs.filter(
+          (l) =>
+            l.assetId === input.truck.id &&
+            getFleetLogMonth(l) === monthKey &&
+            getFleetLogHalf(l) === half &&
+            parseFleetLogMeta(l.driverName).kind === 'truck_daily',
+        );
+        const inheritPaid =
+          existingPeriodLogs.length > 0 &&
+          existingPeriodLogs.every((l) => {
+            const m = parseFleetLogMeta(l.driverName);
+            return m.kind === 'truck_daily' && !!m.paid;
+          });
+        const saved = await upsertFleetLog({
           id: input.existing?.id || `flog-td-${input.workDate}-${input.truck.id.replace('fleet-truck-', '')}`,
           workDate: input.workDate,
           assetId: input.truck.id,
-          driverName: encodeFleetLogMeta({ kind: 'truck_daily', truckType: ttype, paid: false, note: '' }),
+          driverName: encodeFleetLogMeta({
+            kind: 'truck_daily',
+            truckType: ttype,
+            paid: inheritPaid,
+            note: inheritPaid ? 'จ่ายแล้ว' : '',
+          }),
           workDays: 1,
           totalCost: input.nextCost,
           dailyRateSnapshot: input.truck.dailyRate,
           assetNameSnapshot: input.truck.name,
         });
+        if (beforeCost !== input.nextCost) {
+          void recordAuditLog({
+            module: 'fleet',
+            operation: input.existing ? 'update' : 'create',
+            entityLabel: `${input.truck.name} (วันที่ ${input.workDate})`,
+            entityId: saved.id,
+            actor: user,
+            changes: [
+              {
+                field: 'ค่าเช่ารถรายวัน',
+                before: beforeCost > 0 ? `${formatMoney(beforeCost)} บาท` : 'ว่าง',
+                after: `${formatMoney(input.nextCost)} บาท`,
+              },
+            ],
+          });
+        }
       }
       await reload({ silent: true, skipAutoSync: true });
     } catch (err) {
@@ -289,7 +352,82 @@ export default function FleetPage() {
     }
   };
 
+  const handleToggleTruckPaid = async (input: {
+    truck: FaFleetAsset;
+    periodLogs: FaFleetLog[];
+    paid: boolean;
+  }) => {
+    if (input.periodLogs.length === 0) return;
+    setBusy(true);
+    setError('');
+    const ttype = getTruckTypeLabel(input.truck);
+    const updatedById = new Map<string, string>();
+    for (const log of input.periodLogs) {
+      const prevMeta = parseFleetLogMeta(log.driverName);
+      const curNote = prevMeta.kind === 'truck_daily' ? (prevMeta.note || '').trim() : '';
+      const nextNote = input.paid
+        ? curNote || 'จ่ายแล้ว'
+        : curNote === 'จ่ายแล้ว'
+          ? ''
+          : curNote;
+      updatedById.set(
+        log.id,
+        encodeFleetLogMeta({
+          kind: 'truck_daily',
+          truckType: prevMeta.kind === 'truck_daily' ? prevMeta.truckType : ttype,
+          paid: input.paid,
+          note: nextNote,
+        }),
+      );
+    }
+
+    setLogs((prev) =>
+      prev.map((l) => (updatedById.has(l.id) ? { ...l, driverName: updatedById.get(l.id)! } : l)),
+    );
+
+    try {
+      await Promise.all(
+        input.periodLogs.map((log) =>
+          upsertFleetLog({
+            id: log.id,
+            workDate: log.workDate,
+            assetId: log.assetId,
+            driverName: updatedById.get(log.id)!,
+            workDays: log.workDays,
+            otAmount: log.otAmount,
+            incomeAmount: log.incomeAmount,
+            totalCost: log.totalCost,
+            dailyRateSnapshot: log.dailyRateSnapshot,
+            assetNameSnapshot: log.assetNameSnapshot,
+          }),
+        ),
+      );
+      void recordAuditLog({
+        module: 'fleet',
+        operation: 'update',
+        entityLabel: `${input.truck.name} (${monthKey} งวด ${half})`,
+        entityId: input.truck.id,
+        actor: user,
+        changes: [
+          {
+            field: 'สถานะจ่ายเงินค่าเช่ารถ',
+            before: input.paid ? 'ยังไม่จ่าย' : 'จ่ายแล้ว',
+            after: input.paid ? 'จ่ายแล้ว' : 'ยังไม่จ่าย',
+          },
+        ],
+      });
+      await reload({ silent: true, skipAutoSync: true });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'บันทึกสถานะรับเงินไม่สำเร็จ');
+      await reload({ silent: true, skipAutoSync: true });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleAddTrip = async (input: {
+    id?: string;
+    previousLog?: FaFleetLog;
     truck: FaFleetAsset;
     workDate: string;
     periodKey: string;
@@ -303,23 +441,51 @@ export default function FleetPage() {
     setBusy(true);
     setError('');
     try {
-      await upsertFleetLog({
-        id: newId('flog-tt'),
+      const isEdit = Boolean(input.id);
+      const prevLog = input.previousLog ?? (input.id ? logs.find((l) => l.id === input.id) : undefined);
+      const prevMetaParsed = prevLog ? parseFleetLogMeta(prevLog.driverName) : null;
+      const prevMeta = prevMetaParsed?.kind === 'truck_trip' ? prevMetaParsed : null;
+      const matchedTruck = trucks.find((t) => t.id === input.truck.id);
+      const truckType = matchedTruck
+        ? getTruckTypeLabel(matchedTruck)
+        : prevMeta?.truckType || getTruckTypeLabel(input.truck);
+
+      const totalTripCost = Math.round(input.trips * input.ratePerTrip * 100) / 100;
+      const savedTrip = await upsertFleetLog({
+        id: input.id || newId('flog-tt'),
         workDate: input.workDate,
         assetId: input.truck.id,
         driverName: encodeFleetLogMeta({
           kind: 'truck_trip',
           periodKey: input.periodKey,
-          truckType: getTruckTypeLabel(input.truck),
+          truckType,
           driver: input.driver.trim(),
           route: input.route.trim(),
           advance: input.advance,
           note: input.note.trim(),
         }),
         workDays: input.trips,
-        totalCost: Math.round(input.trips * input.ratePerTrip * 100) / 100,
+        totalCost: totalTripCost,
         dailyRateSnapshot: input.ratePerTrip,
         assetNameSnapshot: input.truck.name,
+      });
+      void recordAuditLog({
+        module: 'fleet',
+        operation: isEdit ? 'update' : 'create',
+        entityLabel: `งานรายเที่ยว ${input.truck.name} (${input.workDate})`,
+        entityId: savedTrip.id,
+        actor: user,
+        changes: diffFields([
+          { label: 'วันที่วิ่งงาน', before: prevLog?.workDate ?? null, after: input.workDate },
+          { label: 'รถบรรทุก', before: prevLog?.assetNameSnapshot ?? null, after: input.truck.name },
+          { label: 'คนขับ', before: prevMeta?.driver ?? null, after: input.driver.trim() },
+          { label: 'เส้นทาง', before: prevMeta?.route ?? null, after: input.route.trim() },
+          { label: 'จำนวนเที่ยว', before: prevLog?.workDays ?? null, after: input.trips },
+          { label: 'ค่าจ้าง/เที่ยว (บาท)', before: prevLog?.dailyRateSnapshot ?? null, after: input.ratePerTrip },
+          { label: 'หักเบิกล่วงหน้า (บาท)', before: prevMeta?.advance ?? null, after: input.advance },
+          { label: 'รวมค่าเที่ยว (บาท)', before: prevLog?.totalCost ?? null, after: totalTripCost },
+          { label: 'หมายเหตุ', before: prevMeta?.note || null, after: input.note.trim() || null },
+        ]),
       });
       await reload({ silent: true, skipAutoSync: true });
     } catch (err) {
@@ -333,10 +499,18 @@ export default function FleetPage() {
     setBusy(true);
     setError('');
     try {
-      await saveFleetAsset({
+      const createdAsset = await saveFleetAsset({
         id: newId('fleet-truck'),
         name: input.name,
         dailyRate: input.dailyRate,
+      });
+      void recordAuditLog({
+        module: 'fleet',
+        operation: 'create',
+        entityLabel: createdAsset.name,
+        entityId: createdAsset.id,
+        actor: user,
+        changes: [{ field: 'ค่าเช่าต่อวัน (บาท)', before: '—', after: formatMoney(createdAsset.dailyRate) }],
       });
       await reload({ silent: true, skipAutoSync: true });
     } catch (err) {
@@ -358,9 +532,17 @@ export default function FleetPage() {
     try {
       if (input.existing) {
         await deleteFleetLog(input.existing.id);
+        void recordAuditLog({
+          module: 'fleet',
+          operation: 'delete',
+          entityLabel: `${input.asset.name} (วันที่ ${input.workDate})`,
+          entityId: input.existing.id,
+          actor: user,
+          changes: [{ field: 'วันทำงานรถแม็คโคร', before: `${formatMoney(input.existing.totalCost)} บาท`, after: 'ว่าง' }],
+        });
       } else {
         const inheritedPaidBy = resolveExcavatorMachinePaidBy(logs, monthKey, input.asset.id);
-        await upsertFleetLog({
+        const createdExc = await upsertFleetLog({
           id: `flog-exc-${input.workDate}-${input.asset.id.replace('fleet-exc-', '')}`,
           workDate: input.workDate,
           assetId: input.asset.id,
@@ -375,6 +557,14 @@ export default function FleetPage() {
           dailyRateSnapshot: input.asset.dailyRate,
           assetNameSnapshot: input.asset.name,
         });
+        void recordAuditLog({
+          module: 'fleet',
+          operation: 'create',
+          entityLabel: `${input.asset.name} (วันที่ ${input.workDate})`,
+          entityId: createdExc.id,
+          actor: user,
+          changes: [{ field: 'วันทำงานรถแม็คโคร', before: 'ว่าง', after: `${formatMoney(input.asset.dailyRate)} บาท` }],
+        });
       }
       await reload({ silent: true, skipAutoSync: true });
     } catch (err) {
@@ -387,8 +577,17 @@ export default function FleetPage() {
   const handleDeleteLog = async (id: string) => {
     setBusy(true);
     setError('');
+    const targetLog = logs.find((l) => l.id === id);
     try {
       await deleteFleetLog(id);
+      void recordAuditLog({
+        module: 'fleet',
+        operation: 'delete',
+        entityLabel: targetLog ? `${targetLog.assetNameSnapshot} (${targetLog.workDate})` : id,
+        entityId: id,
+        actor: user,
+        changes: targetLog ? [{ field: 'ต้นทุนรวม (บาท)', before: formatMoney(targetLog.totalCost), after: '—' }] : [],
+      });
       await reload({ silent: true, skipAutoSync: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'ลบรายการไม่สำเร็จ');
@@ -398,7 +597,12 @@ export default function FleetPage() {
   };
 
   const generalColumns: Column<FaFleetLog>[] = [
-    { key: 'date', header: 'วันที่', render: (r) => r.workDate },
+    {
+      key: 'date',
+      header: 'วันที่',
+      className: 'whitespace-nowrap tabular-nums',
+      render: (r) => formatThaiShortDate(r.workDate),
+    },
     { key: 'asset', header: 'รถ/เครื่องจักร', render: (r) => r.assetNameSnapshot },
     { key: 'driver', header: 'คนขับ', render: (r) => r.driverName },
     { key: 'days', header: 'วัน', className: 'tabular-nums', render: (r) => r.workDays },
@@ -605,6 +809,7 @@ export default function FleetPage() {
           logs={logs}
           busy={busy}
           onToggleDaily={handleToggleTruckDay}
+          onTogglePaid={handleToggleTruckPaid}
           onAddTrip={handleAddTrip}
           onDeleteLog={handleDeleteLog}
           onAddTruck={handleAddTruck}

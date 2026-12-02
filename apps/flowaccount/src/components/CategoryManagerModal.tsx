@@ -13,7 +13,6 @@ import {
 } from 'lucide-react';
 import {
   deleteCategory,
-  groupCategoriesByKind,
   hasDuplicateCategoryName,
   isLockedCategory,
   restoreCategory,
@@ -21,10 +20,18 @@ import {
   sortCategories,
   updateCategory,
 } from '../data/categories';
+import { recordAuditLog } from '../data/auditLogs';
 import {
   hideCategoryForMonth,
   restoreCategoryForMonth,
 } from '../data/monthHiddenCategories';
+import { diffCategory } from '../lib/auditLog';
+import {
+  groupCategoriesBySection,
+  isProjectCategory,
+  matchesAutoProjectHeuristic,
+  resolveSortOrderForGroup,
+} from '../lib/categoryGroups';
 import { formatMonthLabel } from '../lib/ledgerMonth';
 import type { CategoryKind, FaCategory } from '../types';
 import { CATEGORY_KIND_LABEL } from '../types';
@@ -75,10 +82,12 @@ export default function CategoryManagerModal({
 }: CategoryManagerModalProps) {
   const [newName, setNewName] = useState('');
   const [newKind, setNewKind] = useState<CategoryKind>(defaultKind);
+  const [newIsProject, setNewIsProject] = useState<boolean | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
   const [editKind, setEditKind] = useState<CategoryKind>('expense');
+  const [editIsProject, setEditIsProject] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -91,6 +100,7 @@ export default function CategoryManagerModal({
     if (!open) return;
     setNewName('');
     setNewKind(defaultKind);
+    setNewIsProject(null);
     setSearchQuery('');
     setEditingId(null);
     setError('');
@@ -121,7 +131,7 @@ export default function CategoryManagerModal({
   }, [visibleCategories, normalizedQuery]);
 
   const groupedVisibleSections = useMemo(() => {
-    const grouped = groupCategoriesByKind(filteredVisibleCategories);
+    const grouped = groupCategoriesBySection(filteredVisibleCategories);
     return (
       [
         {
@@ -133,8 +143,16 @@ export default function CategoryManagerModal({
           items: grouped.income,
         },
         {
+          key: 'project' as const,
+          label: 'กลุ่มโครงการ / พื้นที่',
+          headerClass: 'bg-amber-50/80 text-amber-950',
+          dotClass: 'bg-amber-500',
+          countClass: 'bg-amber-100/80 text-amber-900',
+          items: grouped.project,
+        },
+        {
           key: 'expense' as const,
-          label: 'รายจ่าย',
+          label: 'รายจ่ายทั่วไป',
           headerClass: 'bg-slate-50 text-ink',
           dotClass: 'bg-rose-500',
           countClass: 'bg-slate-200/70 text-ink',
@@ -167,9 +185,18 @@ export default function CategoryManagerModal({
   }, [categories, isMonthScoped, hiddenSet]);
 
   const nextSortOrder = useMemo(
-    () => (categories.reduce((max, c) => Math.max(max, c.sortOrder), 0) || 0) + 10,
+    () =>
+      (categories.reduce(
+        (max, c) => Math.max(max, Math.abs(c.sortOrder) % 1000),
+        0,
+      ) || 0) + 10,
     [categories],
   );
+
+  const effectiveNewIsProject =
+    newIsProject !== null
+      ? newIsProject
+      : matchesAutoProjectHeuristic({ id: '', name: newName });
 
   const handleAdd = async (e: FormEvent) => {
     e.preventDefault();
@@ -200,12 +227,25 @@ export default function CategoryManagerModal({
     }
     setBusy(true);
     try {
+      const autoProj = matchesAutoProjectHeuristic({ id: '', name: trimmed });
+      const chosenSortOrder =
+        effectiveNewIsProject === autoProj
+          ? nextSortOrder
+          : resolveSortOrderForGroup(effectiveNewIsProject, nextSortOrder);
       const created = await saveCategory({
         name: trimmed,
         kind: newKind,
-        sortOrder: nextSortOrder,
+        sortOrder: chosenSortOrder,
+      });
+      void recordAuditLog({
+        module: 'categories',
+        operation: 'create',
+        entityLabel: created.name,
+        entityId: created.id,
+        changes: diffCategory(null, created),
       });
       setNewName('');
+      setNewIsProject(null);
       setMessage(`เพิ่มหมวด "${created.name}" แล้ว`);
       await onChanged({ created });
     } catch (err) {
@@ -221,6 +261,7 @@ export default function CategoryManagerModal({
     setEditingId(cat.id);
     setEditName(cat.name);
     setEditKind(cat.kind);
+    setEditIsProject(isProjectCategory(cat));
   };
 
   const cancelEdit = () => {
@@ -242,11 +283,24 @@ export default function CategoryManagerModal({
       setError(`มีหมวดหมู่ "${trimmed}" อยู่แล้ว`);
       return;
     }
+    const prevCat = categories.find((c) => c.id === editingId) ?? null;
+    const prevIsProject = prevCat ? isProjectCategory(prevCat) : false;
     setBusy(true);
     try {
-      const updated = await updateCategory(editingId, {
+      const patch: { name: string; kind: CategoryKind; sortOrder?: number } = {
         name: trimmed,
         kind: editKind,
+      };
+      if (editIsProject !== prevIsProject) {
+        patch.sortOrder = resolveSortOrderForGroup(editIsProject, prevCat?.sortOrder ?? 100);
+      }
+      const updated = await updateCategory(editingId, patch);
+      void recordAuditLog({
+        module: 'categories',
+        operation: 'update',
+        entityLabel: updated.name,
+        entityId: updated.id,
+        changes: diffCategory(prevCat, updated),
       });
       setEditingId(null);
       setMessage(`แก้ไขหมวด "${updated.name}" แล้ว`);
@@ -275,6 +329,13 @@ export default function CategoryManagerModal({
         categoryName: cat.name,
         createdBy,
       });
+      void recordAuditLog({
+        module: 'categories',
+        operation: 'update',
+        entityLabel: `${cat.name} (เดือน${monthLabel})`,
+        entityId: cat.id,
+        changes: [{ field: 'การแสดงผลในเดือนนี้', before: 'แสดงปกติ', after: 'นำออกจากเดือนนี้' }],
+      });
       if (editingId === cat.id) setEditingId(null);
       setMessage(`นำหมวด "${cat.name}" ออกจากเดือน${monthLabel} แล้ว (เดือนอื่นยังใช้งานได้ปกติ)`);
       await onChanged({ hiddenInMonth: { monthKey, categoryId: cat.id } });
@@ -292,6 +353,13 @@ export default function CategoryManagerModal({
     setBusy(true);
     try {
       await restoreCategoryForMonth(monthKey, cat.id);
+      void recordAuditLog({
+        module: 'categories',
+        operation: 'update',
+        entityLabel: `${cat.name} (เดือน${monthLabel})`,
+        entityId: cat.id,
+        changes: [{ field: 'การแสดงผลในเดือนนี้', before: 'นำออกจากเดือนนี้', after: 'นำกลับมาใช้' }],
+      });
       setMessage(`นำหมวด "${cat.name}" กลับมาใช้ในเดือน${monthLabel} แล้ว`);
       await onChanged({ restoredInMonth: { monthKey, categoryId: cat.id } });
     } catch (err) {
@@ -312,6 +380,19 @@ export default function CategoryManagerModal({
     setBusy(true);
     try {
       const result = await deleteCategory(cat.id);
+      void recordAuditLog({
+        module: 'categories',
+        operation: result === 'deleted' ? 'delete' : 'update',
+        entityLabel: cat.name,
+        entityId: cat.id,
+        changes: [
+          {
+            field: 'สถานะหมวดหมู่',
+            before: 'ใช้งานปกติ',
+            after: result === 'deleted' ? 'ลบออกจากระบบ' : 'ปิดใช้งาน (เก็บเข้ากรุ)',
+          },
+        ],
+      });
       if (editingId === cat.id) setEditingId(null);
       setMessage(
         result === 'deleted'
@@ -332,6 +413,13 @@ export default function CategoryManagerModal({
     setBusy(true);
     try {
       await restoreCategory(cat.id);
+      void recordAuditLog({
+        module: 'categories',
+        operation: 'update',
+        entityLabel: cat.name,
+        entityId: cat.id,
+        changes: [{ field: 'สถานะหมวดหมู่', before: 'ปิดใช้งาน (เก็บเข้ากรุ)', after: 'ใช้งานปกติ' }],
+      });
       setMessage(`เปิดใช้หมวด "${cat.name}" อีกครั้งแล้ว`);
       await onChanged({ restoredId: cat.id });
     } catch (err) {
@@ -393,6 +481,16 @@ export default function CategoryManagerModal({
               เพิ่มหมวด
             </Button>
           </div>
+          <label className="inline-flex cursor-pointer items-center gap-2 pt-0.5 text-xs text-ink">
+            <input
+              type="checkbox"
+              className="size-4 accent-amber-600"
+              checked={effectiveNewIsProject}
+              disabled={busy}
+              onChange={(e) => setNewIsProject(e.target.checked)}
+            />
+            <span>จัดอยู่ในกลุ่มโครงการ / พื้นที่ (แยกออกจากรายจ่ายทั่วไป)</span>
+          </label>
         </form>
 
         {isMonthScoped ? (
@@ -448,7 +546,7 @@ export default function CategoryManagerModal({
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="ค้นหาหมวดหมู่…"
-                    className="h-8 w-44 rounded-md border border-border bg-white pl-8 pr-7 text-xs text-ink placeholder:text-muted focus:border-accent focus:outline-none sm:w-52"
+                    className="h-10 w-44 rounded-md border border-border bg-white pl-8 pr-7 text-base sm:h-8 sm:text-xs text-ink placeholder:text-muted focus:border-accent focus:outline-none sm:w-52"
                   />
                   {searchQuery ? (
                     <button
@@ -535,19 +633,29 @@ export default function CategoryManagerModal({
                                 value={editName}
                                 onChange={(e) => setEditName(e.target.value)}
                                 disabled={busy}
-                                className="min-h-9 flex-1 py-1.5 text-sm"
+                                className="min-h-10 flex-1 py-1.5 sm:min-h-9"
                               />
                               <Select
                                 aria-label="แก้ไขประเภทหมวดหมู่"
                                 value={editKind}
                                 onChange={(e) => setEditKind(e.target.value as CategoryKind)}
                                 disabled={busy}
-                                className="min-h-9 py-1.5 text-sm sm:w-28"
+                                className="min-h-10 py-1.5 sm:min-h-9 sm:w-28"
                               >
                                 <option value="expense">รายจ่าย</option>
                                 <option value="income">รายรับ</option>
                                 <option value="both">รับ/จ่าย</option>
                               </Select>
+                              <label className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-amber-200/80 bg-amber-50/60 px-2.5 py-1.5 text-xs font-medium text-amber-950">
+                                <input
+                                  type="checkbox"
+                                  className="size-3.5 accent-amber-600"
+                                  checked={editIsProject}
+                                  disabled={busy}
+                                  onChange={(e) => setEditIsProject(e.target.checked)}
+                                />
+                                <span>กลุ่มโครงการ</span>
+                              </label>
                               <div className="flex justify-end gap-1.5">
                                 <Button
                                   type="submit"

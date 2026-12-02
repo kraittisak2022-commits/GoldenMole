@@ -199,7 +199,8 @@ export default function TruckSlipPanel({
 
           <div className="mt-6">
             <h4 className="text-xs font-semibold uppercase tracking-wide text-muted">รายการได้ (Earnings)</h4>
-            <table className="mt-2 w-full text-sm">
+            <div className="mt-2 overflow-x-auto print:overflow-visible">
+            <table className="w-full text-xs sm:text-sm">
               <thead>
                 <tr className="border-b border-border text-left text-xs text-muted">
                   <th className="py-2 font-medium">รายการ</th>
@@ -241,6 +242,7 @@ export default function TruckSlipPanel({
                 </tr>
               </tbody>
             </table>
+            </div>
           </div>
 
           <div className="mt-5 grid grid-cols-2 gap-3 rounded-md border border-border p-3 text-xs sm:grid-cols-4">
@@ -284,14 +286,14 @@ export default function TruckSlipPanel({
             {slip.note ? <p className="mt-1 text-xs text-muted">หมายเหตุ: {slip.note}</p> : null}
           </div>
 
-          <div className="mt-14 grid grid-cols-2 gap-8 text-center text-xs text-muted">
+          <div className="mt-10 grid grid-cols-1 gap-6 text-center text-xs text-muted xs:grid-cols-2 xs:gap-4 sm:mt-14 sm:gap-8 print:grid-cols-2 print:gap-4">
             <div>
-              <div className="mx-auto mb-2 h-10 w-44 border-b border-border" />
+              <div className="mx-auto mb-2 h-10 w-full max-w-[11rem] border-b border-border print:w-36" />
               <p>ผู้จ่ายเงิน / ผู้มีอำนาจอนุมัติ</p>
               <p className="mt-1">วันที่ ...... / ...... / ............</p>
             </div>
             <div>
-              <div className="mx-auto mb-2 h-10 w-44 border-b border-border" />
+              <div className="mx-auto mb-2 h-10 w-full max-w-[11rem] border-b border-border print:w-36" />
               <p>ผู้รับเงิน ({truck.name})</p>
               <p className="mt-1">วันที่ ...... / ...... / ............</p>
             </div>

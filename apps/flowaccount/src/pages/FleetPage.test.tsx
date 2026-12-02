@@ -8,6 +8,7 @@ import type { FaCategory, FaEmployee, FaFleetAsset, FaFleetLog, FaWorkPeriodSumm
 import FleetPage from './FleetPage';
 
 const listFleetLogs = vi.fn<() => Promise<FaFleetLog[]>>();
+const upsertFleetLog = vi.fn();
 const listFleetAssets = vi.fn<() => Promise<FaFleetAsset[]>>();
 const listCategories = vi.fn<() => Promise<FaCategory[]>>();
 const listEmployees = vi.fn<() => Promise<FaEmployee[]>>();
@@ -26,7 +27,7 @@ vi.mock('../auth/AuthProvider', () => ({
 vi.mock('../data/fleetLogs', () => ({
   listFleetLogs: () => listFleetLogs(),
   createFleetLog: vi.fn(),
-  upsertFleetLog: vi.fn(),
+  upsertFleetLog: (...args: unknown[]) => upsertFleetLog(...args),
   deleteFleetLog: vi.fn(),
 }));
 
@@ -345,5 +346,90 @@ describe('FleetPage excavator monthly tab', () => {
       expect(syncGoldenMoleFleetMonth).toHaveBeenCalledWith('2026-11', { mode: 'auto' });
     });
     expect(screen.getByRole('button', { name: 'ดึงการใช้รถจากเว็บหลัก' })).toBeInTheDocument();
+  });
+
+  it('renders รับเงินแล้ว checkbox per truck, disables zero-day trucks, and persists paid status for the active period only', async () => {
+    let logsDb: FaFleetLog[] = [
+      {
+        id: 'flog-gm-td-2026-11-16-pgo',
+        workDate: '2026-11-16',
+        assetId: 'fleet-truck-pgo',
+        driverName: encodeFleetLogMeta({ kind: 'truck_daily', truckType: 'รถหกล้อ', paid: false, note: '' }),
+        workDays: 1,
+        otAmount: 0,
+        incomeAmount: 0,
+        totalCost: 3000,
+        dailyRateSnapshot: 3000,
+        assetNameSnapshot: 'รถพี่โก',
+      },
+      {
+        id: 'flog-gm-td-2026-11-17-pgo',
+        workDate: '2026-11-17',
+        assetId: 'fleet-truck-pgo',
+        driverName: encodeFleetLogMeta({ kind: 'truck_daily', truckType: 'รถหกล้อ', paid: false, note: '' }),
+        workDays: 1,
+        otAmount: 0,
+        incomeAmount: 0,
+        totalCost: 3000,
+        dailyRateSnapshot: 3000,
+        assetNameSnapshot: 'รถพี่โก',
+      },
+      // Period 1 log for same truck -> must NOT be modified when toggling Period 2 checkbox
+      {
+        id: 'flog-gm-td-2026-11-05-pgo',
+        workDate: '2026-11-05',
+        assetId: 'fleet-truck-pgo',
+        driverName: encodeFleetLogMeta({ kind: 'truck_daily', truckType: 'รถหกล้อ', paid: false, note: '' }),
+        workDays: 1,
+        otAmount: 0,
+        incomeAmount: 0,
+        totalCost: 3000,
+        dailyRateSnapshot: 3000,
+        assetNameSnapshot: 'รถพี่โก',
+      },
+    ];
+
+    listFleetAssets.mockResolvedValue([
+      { id: 'fleet-truck-pgo', name: 'รถพี่โก', dailyRate: 3000, inactive: false },
+      { id: 'fleet-truck-oat', name: 'รถโอ๊ต', dailyRate: 3000, inactive: false },
+    ]);
+    listFleetLogs.mockImplementation(async () => logsDb);
+    upsertFleetLog.mockImplementation(async (input: FaFleetLog) => {
+      logsDb = logsDb.map((l) => (l.id === input.id ? { ...l, ...input } : l));
+      return input;
+    });
+
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter initialEntries={['/fleet?month=2026-11']}>
+        <FleetPage />
+      </MemoryRouter>,
+    );
+
+    await user.click(await screen.findByRole('button', { name: 'งวด 2 (วันที่ 16–สิ้นเดือน)' }));
+
+    const pgoCheckbox = screen.getByRole('checkbox', { name: 'รับเงินแล้ว รถพี่โก' });
+    const oatCheckbox = screen.getByRole('checkbox', { name: 'รับเงินแล้ว รถโอ๊ต' });
+
+    expect(pgoCheckbox).not.toBeChecked();
+    expect(oatCheckbox).toBeDisabled();
+
+    // Check paid for Period 2 -> updates both Period 2 logs only (not Period 1)
+    await user.click(pgoCheckbox);
+    await waitFor(() => {
+      expect(upsertFleetLog).toHaveBeenCalledTimes(2);
+    });
+    expect(pgoCheckbox).toBeChecked();
+    expect(screen.getByText('จ่ายแล้ว')).toBeInTheDocument();
+    expect(logsDb.find((l) => l.id === 'flog-gm-td-2026-11-05-pgo')?.driverName).toContain('"paid":false');
+
+    // Uncheck paid -> clears paid & 'จ่ายแล้ว'
+    upsertFleetLog.mockClear();
+    await user.click(pgoCheckbox);
+    await waitFor(() => {
+      expect(upsertFleetLog).toHaveBeenCalledTimes(2);
+    });
+    expect(pgoCheckbox).not.toBeChecked();
+    expect(screen.queryByText('จ่ายแล้ว')).not.toBeInTheDocument();
   });
 });

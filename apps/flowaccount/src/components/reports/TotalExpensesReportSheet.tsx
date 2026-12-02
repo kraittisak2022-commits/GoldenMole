@@ -1,5 +1,5 @@
 import { bahtText } from '../../lib/bahtText';
-import { formatMonthLabel } from '../../lib/ledgerMonth';
+import { formatMonthLabel, formatThaiShortDate } from '../../lib/ledgerMonth';
 import type { MonthlyReportData } from '../../lib/monthlyReport';
 import {
   EMPLOYEE_TYPE_LABEL,
@@ -560,7 +560,7 @@ export default function TotalExpensesReportSheet({ report, printedAtLabel, print
                             {idx + 1}
                           </td>
                           <td className="whitespace-nowrap px-2 py-1.5 tabular-nums">
-                            {row.workDate}
+                            {formatThaiShortDate(row.workDate)}
                           </td>
                           <td className="px-2 py-1.5 font-medium">{row.truckName}</td>
                           <td className="px-2 py-1.5 text-muted">{row.driver}</td>
@@ -620,7 +620,7 @@ export default function TotalExpensesReportSheet({ report, printedAtLabel, print
                             {idx + 1}
                           </td>
                           <td className="whitespace-nowrap px-2 py-1.5 tabular-nums">
-                            {row.workDate}
+                            {formatThaiShortDate(row.workDate)}
                           </td>
                           <td className="px-2 py-1.5 font-medium">{row.assetName}</td>
                           <td className="px-2 py-1.5 text-muted">{row.driver}</td>
@@ -675,7 +675,9 @@ export default function TotalExpensesReportSheet({ report, printedAtLabel, print
                 {fuelDetails.purchases.map((row, idx) => (
                   <tr key={row.id} className="border-b border-border">
                     <td className="px-2 py-1.5 text-center tabular-nums text-muted">{idx + 1}</td>
-                    <td className="whitespace-nowrap px-2 py-1.5 tabular-nums">{row.date}</td>
+                    <td className="whitespace-nowrap px-2 py-1.5 tabular-nums">
+                      {formatThaiShortDate(row.date)}
+                    </td>
                     <td className="px-2 py-1.5 font-medium">{row.vendor}</td>
                     <td className="px-2 py-1.5 text-muted">{row.fuelType}</td>
                     <td className="px-2 py-1.5 text-right tabular-nums">
@@ -833,7 +835,7 @@ export default function TotalExpensesReportSheet({ report, printedAtLabel, print
                                 {idx + 1}
                               </td>
                               <td className="whitespace-nowrap px-2 py-1.5 tabular-nums">
-                                {item.date}
+                                {formatThaiShortDate(item.date)}
                               </td>
                               <td className="px-2 py-1.5 font-medium">{item.description}</td>
                               <td className="px-2 py-1.5 text-muted">

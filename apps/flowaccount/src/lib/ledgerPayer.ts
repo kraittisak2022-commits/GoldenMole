@@ -75,6 +75,55 @@ function extractPayerFromReimbDescription(description: string): string {
   return match ? match[1].trim() : '';
 }
 
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+const REIMBURSEMENT_PREFIX_RE = /^เบิกสำรองจ่าย:\s*/;
+
+export function formatLedgerEntryDescription(
+  entry: Pick<FaLedgerEntry, 'id' | 'source' | 'sourceId' | 'description'>,
+  context?: LedgerPayerResolveContext,
+  knownPayerName?: string | null,
+): string {
+  const raw = entry.description || '';
+  if (entry.source !== 'reimbursement') return raw;
+
+  const trimmed = raw.trim();
+  const hasLegacyPrefix = REIMBURSEMENT_PREFIX_RE.test(trimmed);
+  let cleaned = trimmed;
+
+  const claim =
+    (entry.sourceId ? context?.reimbursementsById?.get(entry.sourceId) : undefined) ||
+    context?.reimbursementsByLedgerId?.get(entry.id);
+
+  const candidateNames = new Set<string>();
+  if (claim?.payerName?.trim()) candidateNames.add(claim.payerName.trim());
+  if (claim?.payerId) {
+    const latest = context?.payersById?.get(claim.payerId)?.name?.trim();
+    if (latest) candidateNames.add(latest);
+  }
+  if (knownPayerName?.trim()) candidateNames.add(knownPayerName.trim());
+
+  if (candidateNames.size > 0) {
+    for (const name of candidateNames) {
+      const pattern = new RegExp(`\\s*\\(${escapeRegex(name)}\\)\\s*$`);
+      if (pattern.test(cleaned)) {
+        cleaned = cleaned.replace(pattern, '').trimEnd();
+        break;
+      }
+    }
+  } else if (hasLegacyPrefix) {
+    cleaned = cleaned.replace(/\s+\([^()]+\)\s*$/, '').trimEnd();
+  }
+
+  if (hasLegacyPrefix) {
+    cleaned = cleaned.replace(REIMBURSEMENT_PREFIX_RE, '').trim();
+  }
+
+  return cleaned;
+}
+
 export function resolveLedgerEntryPayer(
   entry: Pick<FaLedgerEntry, 'id' | 'source' | 'sourceId' | 'description'>,
   context?: LedgerPayerResolveContext,
@@ -125,6 +174,18 @@ function isClaimRepaid(claim: Pick<FaReimbursement, 'repaidAt' | 'repaymentProof
   return Boolean(claim.repaidAt || claim.repaymentProofUrl);
 }
 
+const ACCRUED_PAYER_NAMES = new Set(['ก้อปปี้', 'กอปปี้', 'ก๊อปปี้', 'พี่กั้ง']);
+
+/**
+ * True for payers whose expenses must be accrued into total ledger expenses immediately
+ * even before the company repays them later.
+ */
+export function isAccruedPayerName(name?: string | null): boolean {
+  if (!name) return false;
+  const normalized = name.trim().replace(/\s+/g, ' ');
+  return ACCRUED_PAYER_NAMES.has(normalized);
+}
+
 /**
  * True when an expense entry has a payer/advance-payer (`ผู้สำรองจ่าย`) that has NOT yet
  * been repaid by the company account. Repaid reimbursements return false because cash has
@@ -157,6 +218,20 @@ export function isUnpaidPayerAdvance(
   return false;
 }
 
+/**
+ * True when an unpaid payer advance should be held out of the ledger expense total until repaid.
+ * Accrued payers (`ก้อปปี้` and `พี่กั้ง`) return false so their expenses are included immediately.
+ */
+export function isExcludedUnpaidAdvance(
+  entry: Pick<FaLedgerEntry, 'id' | 'entryType' | 'source' | 'sourceId' | 'description'>,
+  context?: LedgerPayerResolveContext,
+): boolean {
+  if (!isUnpaidPayerAdvance(entry, context)) return false;
+  const payer = resolveLedgerEntryPayer(entry, context);
+  if (payer && isAccruedPayerName(payer.payerName)) return false;
+  return true;
+}
+
 export interface LedgerBalanceSummary {
   count: number;
   income: number;
@@ -186,7 +261,7 @@ export function summarizeLedgerBalance(input: {
       income += amt;
       continue;
     }
-    if (excludeUnpaidAdvances && isUnpaidPayerAdvance(e, payerContext)) {
+    if (excludeUnpaidAdvances && isExcludedUnpaidAdvance(e, payerContext)) {
       excludedAdvanceCount += 1;
       excludedAdvanceAmount += amt;
       continue;

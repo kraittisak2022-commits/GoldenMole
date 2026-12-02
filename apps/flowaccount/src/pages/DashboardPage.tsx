@@ -8,7 +8,7 @@ import { listFleetLogs } from '../data/fleetLogs';
 import { listFuelSaleOverrides } from '../data/fuelSaleOverrides';
 import { listGoldenMoleFuelRecords } from '../data/goldenMoleFuel';
 import { listLedgerEntries } from '../data/ledger';
-import { listReimbursements } from '../data/reimbursements';
+import { listReimbursements, syncAccruedPayerReimbursements } from '../data/reimbursements';
 import { listSalaryAdvances } from '../data/salaryAdvances';
 import { listWorkLogs } from '../data/workLogs';
 import { listAllWorkPeriodSummaries } from '../data/workPeriodSummaries';
@@ -26,6 +26,7 @@ import {
   currentMonthKey,
   defaultActiveMonth,
   formatMonthLabel,
+  formatThaiShortDate,
   isMonthKey,
   shiftMonth,
 } from '../lib/ledgerMonth';
@@ -99,7 +100,20 @@ export default function DashboardPage() {
           listReimbursements(),
           listFuelSaleOverrides().catch(() => ({} as Record<string, FuelSaleOverride>)),
         ]);
-        setLedger(led);
+        const syncRes = await syncAccruedPayerReimbursements({
+          reimbursements: reimb,
+          categories: cats,
+        }).catch(() => null);
+        const effectiveLed =
+          syncRes && syncRes.syncedCount > 0
+            ? [
+                ...led,
+                ...syncRes.createdLedgerEntries.filter(
+                  (row) => !led.some((existing) => existing.id === row.id),
+                ),
+              ]
+            : led;
+        setLedger(effectiveLed);
         setCategories(cats);
         setEmployees(emps);
         setWorkLogs(wlogs);
@@ -117,7 +131,7 @@ export default function DashboardPage() {
           categories: cats,
         });
         const allDates = [
-          ...led.map((e) => e.date),
+          ...effectiveLed.map((e) => e.date),
           ...payrollLed.map((e) => e.date),
           ...wlogs.map((w) => w.workDate),
           ...flogs.map((f) => `${getFleetLogMonth(f)}-01`),
@@ -270,13 +284,13 @@ export default function DashboardPage() {
         </div>
 
         <Card className="w-full space-y-3 p-3 lg:max-w-xl">
-          <div className="flex flex-nowrap gap-2" role="tablist" aria-label="โหมดช่วงเวลา">
+          <div className="flex flex-wrap gap-2" role="tablist" aria-label="โหมดช่วงเวลา">
             <Button
               type="button"
               role="tab"
               aria-selected={periodMode === 'month'}
               variant={periodMode === 'month' ? 'primary' : 'ghost'}
-              className="min-h-10"
+              className="min-h-11 flex-1 sm:flex-initial"
               onClick={() => setPeriodMode('month')}
             >
               รายเดือน (ภาพรวมครบทุกหมวด)
@@ -286,7 +300,7 @@ export default function DashboardPage() {
               role="tab"
               aria-selected={periodMode === 'range'}
               variant={periodMode === 'range' ? 'primary' : 'ghost'}
-              className="min-h-10"
+              className="min-h-11"
               onClick={() => setPeriodMode('range')}
             >
               ช่วงวันที่
@@ -307,7 +321,7 @@ export default function DashboardPage() {
                 </Button>
                 <Select
                   id="dash-month"
-                  className="w-auto min-w-[10rem] max-w-[16rem] flex-1"
+                  className="w-auto min-w-0 flex-1 sm:max-w-[16rem]"
                   value={monthOptions.includes(monthKey) ? monthKey : monthOptions[0] || monthKey}
                   onChange={(e) => onMonthChange(e.target.value)}
                 >
@@ -367,7 +381,9 @@ export default function DashboardPage() {
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <Link to="/ledger" className="block">
             <Card className="h-full p-5 hover:border-accent/40">
-              <p className="text-xs font-medium uppercase tracking-wide text-muted">รายรับ ({rangeFrom} → {rangeTo})</p>
+              <p className="text-xs font-medium uppercase tracking-wide text-muted">
+                รายรับ ({formatThaiShortDate(rangeFrom)} → {formatThaiShortDate(rangeTo)})
+              </p>
               <p className="mt-3 text-2xl font-semibold tabular-nums text-ink">
                 {formatMoney(rangeTotals.incomeTotal)} <span className="text-sm font-normal text-muted">บาท</span>
               </p>
@@ -469,13 +485,13 @@ export default function DashboardPage() {
 
           {/* Row 1 Breakdown: Payroll + Fleet */}
           <div className="grid gap-6 xl:grid-cols-2">
-            <Card className="overflow-hidden p-0">
-              <div className="flex items-center justify-between border-b border-border px-4 py-3">
-                <div>
+            <Card className="min-w-0 overflow-hidden p-0">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
+                <div className="min-w-0">
                   <h3 className="text-sm font-semibold text-ink">ค่าตอบแทนบุคลากร · {formatMonthLabel(monthKey)}</h3>
                   <p className="text-xs text-muted">ดึงจากตารางคนงานรายวัน (ไม่รวมคนขับรถแม็คโคร) และพนักงานประจำรายเดือน</p>
                 </div>
-                <Link to={`/payroll?month=${encodeURIComponent(monthKey)}`} className="text-xs font-medium text-accent hover:underline">
+                <Link to={`/payroll?month=${encodeURIComponent(monthKey)}`} className="shrink-0 whitespace-nowrap text-xs font-medium text-accent hover:underline">
                   เปิดหน้าเงินเดือน →
                 </Link>
               </div>
@@ -483,12 +499,12 @@ export default function DashboardPage() {
                 <table className="min-w-full text-left text-xs sm:text-sm">
                   <thead className="border-b border-border bg-slate-50 text-xs text-muted">
                     <tr>
-                      <th className="px-3 py-2 font-medium">หมวดหมู่ค่าตอบแทน</th>
-                      <th className="px-3 py-2 font-medium">งวด</th>
-                      <th className="px-3 py-2 text-right font-medium">คน</th>
-                      <th className="px-3 py-2 text-right font-medium">วัน</th>
-                      <th className="px-3 py-2 text-right font-medium">รวมเงินได้</th>
-                      <th className="px-3 py-2 text-right font-medium">จ่ายสุทธิ</th>
+                      <th className="whitespace-nowrap px-3 py-2 font-medium">หมวดหมู่ค่าตอบแทน</th>
+                      <th className="whitespace-nowrap px-3 py-2 font-medium">งวด</th>
+                      <th className="whitespace-nowrap px-3 py-2 text-right font-medium">คน</th>
+                      <th className="whitespace-nowrap px-3 py-2 text-right font-medium">วัน</th>
+                      <th className="whitespace-nowrap px-3 py-2 text-right font-medium">รวมเงินได้</th>
+                      <th className="whitespace-nowrap px-3 py-2 text-right font-medium">จ่ายสุทธิ</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -521,13 +537,13 @@ export default function DashboardPage() {
               ) : null}
             </Card>
 
-            <Card className="overflow-hidden p-0">
-              <div className="flex items-center justify-between border-b border-border px-4 py-3">
-                <div>
+            <Card className="min-w-0 overflow-hidden p-0">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
+                <div className="min-w-0">
                   <h3 className="text-sm font-semibold text-ink">ต้นทุนรถแมคโครและรถดั๊ม · {formatMonthLabel(monthKey)}</h3>
                   <p className="text-xs text-muted">ค่าเช่ารถขุด + ค่าคนขับ + OT คนขับรถแม็คโคร + รถบรรทุกเหมาวัน/รายเที่ยว</p>
                 </div>
-                <Link to={`/fleet?month=${encodeURIComponent(monthKey)}`} className="text-xs font-medium text-accent hover:underline">
+                <Link to={`/fleet?month=${encodeURIComponent(monthKey)}`} className="shrink-0 whitespace-nowrap text-xs font-medium text-accent hover:underline">
                   เปิดหน้าต้นทุนรถ →
                 </Link>
               </div>
@@ -535,10 +551,10 @@ export default function DashboardPage() {
                 <table className="min-w-full text-left text-xs sm:text-sm">
                   <thead className="border-b border-border bg-slate-50 text-xs text-muted">
                     <tr>
-                      <th className="px-3 py-2 font-medium">ประเภทเครื่องจักร / ขนส่ง</th>
-                      <th className="px-3 py-2 font-medium">รูปแบบ</th>
-                      <th className="px-3 py-2 text-right font-medium">เฉลี่ย</th>
-                      <th className="px-3 py-2 text-right font-medium">รวมเป็นเงิน</th>
+                      <th className="whitespace-nowrap px-3 py-2 font-medium">ประเภทเครื่องจักร / ขนส่ง</th>
+                      <th className="whitespace-nowrap px-3 py-2 font-medium">รูปแบบ</th>
+                      <th className="whitespace-nowrap px-3 py-2 text-right font-medium">เฉลี่ย</th>
+                      <th className="whitespace-nowrap px-3 py-2 text-right font-medium">รวมเป็นเงิน</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -586,13 +602,13 @@ export default function DashboardPage() {
 
           {/* Row 2 Breakdown: General Expense Categories + Cost Structure Ranking */}
           <div className="grid gap-6 xl:grid-cols-2">
-            <Card className="overflow-hidden p-0">
-              <div className="flex items-center justify-between border-b border-border px-4 py-3">
-                <div>
+            <Card className="min-w-0 overflow-hidden p-0">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
+                <div className="min-w-0">
                   <h3 className="text-sm font-semibold text-ink">ค่าใช้จ่ายทั่วไปแยกหมวดหมู่ · {formatMonthLabel(monthKey)}</h3>
                   <p className="text-xs text-muted">ดึงจากหน้ารายรับ-รายจ่าย (ไม่รวมหมวดน้ำมันที่แยกสรุปแล้ว)</p>
                 </div>
-                <Link to={`/ledger?month=${encodeURIComponent(monthKey)}`} className="text-xs font-medium text-accent hover:underline">
+                <Link to={`/ledger?month=${encodeURIComponent(monthKey)}`} className="shrink-0 whitespace-nowrap text-xs font-medium text-accent hover:underline">
                   ดูทั้งหมด →
                 </Link>
               </div>
@@ -600,10 +616,10 @@ export default function DashboardPage() {
                 <table className="min-w-full text-left text-xs sm:text-sm">
                   <thead className="border-b border-border bg-slate-50 text-xs text-muted">
                     <tr>
-                      <th className="px-3 py-2 font-medium">หมวดหมู่</th>
-                      <th className="px-3 py-2 text-right font-medium">รายการ</th>
-                      <th className="px-3 py-2 text-right font-medium">สัดส่วน</th>
-                      <th className="px-3 py-2 text-right font-medium">ยอดรวม (บาท)</th>
+                      <th className="whitespace-nowrap px-3 py-2 font-medium">หมวดหมู่</th>
+                      <th className="whitespace-nowrap px-3 py-2 text-right font-medium">รายการ</th>
+                      <th className="whitespace-nowrap px-3 py-2 text-right font-medium">สัดส่วน</th>
+                      <th className="whitespace-nowrap px-3 py-2 text-right font-medium">ยอดรวม (บาท)</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -641,13 +657,13 @@ export default function DashboardPage() {
               </div>
             </Card>
 
-            <Card className="overflow-hidden p-0">
-              <div className="flex items-center justify-between border-b border-border px-4 py-3">
-                <div>
+            <Card className="min-w-0 overflow-hidden p-0">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
+                <div className="min-w-0">
                   <h3 className="text-sm font-semibold text-ink">จัดอันดับโครงสร้างต้นทุนหลัก · {formatMonthLabel(monthKey)}</h3>
                   <p className="text-xs text-muted">สัดส่วนและค่าเฉลี่ยต่อวัน ({overview.daysCount} วัน)</p>
                 </div>
-                <Link to={`/fuel?month=${encodeURIComponent(monthKey)}`} className="text-xs font-medium text-accent hover:underline">
+                <Link to={`/fuel?month=${encodeURIComponent(monthKey)}`} className="shrink-0 whitespace-nowrap text-xs font-medium text-accent hover:underline">
                   เปิดหน้าน้ำมัน →
                 </Link>
               </div>
@@ -655,11 +671,11 @@ export default function DashboardPage() {
                 <table className="min-w-full text-left text-xs sm:text-sm">
                   <thead className="border-b border-border bg-slate-50 text-xs text-muted">
                     <tr>
-                      <th className="px-3 py-2 font-medium">อันดับ</th>
-                      <th className="px-3 py-2 font-medium">หมวดหมู่หลัก</th>
-                      <th className="px-3 py-2 text-right font-medium">จำนวนเงิน</th>
-                      <th className="px-3 py-2 text-right font-medium">สัดส่วน</th>
-                      <th className="px-3 py-2 text-right font-medium">เฉลี่ย/วัน</th>
+                      <th className="whitespace-nowrap px-3 py-2 font-medium">อันดับ</th>
+                      <th className="whitespace-nowrap px-3 py-2 font-medium">หมวดหมู่หลัก</th>
+                      <th className="whitespace-nowrap px-3 py-2 text-right font-medium">จำนวนเงิน</th>
+                      <th className="whitespace-nowrap px-3 py-2 text-right font-medium">สัดส่วน</th>
+                      <th className="whitespace-nowrap px-3 py-2 text-right font-medium">เฉลี่ย/วัน</th>
                     </tr>
                   </thead>
                   <tbody>

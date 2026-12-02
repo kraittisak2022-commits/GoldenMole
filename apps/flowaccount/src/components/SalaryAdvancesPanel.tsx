@@ -1,16 +1,19 @@
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { recordAuditLog } from '../data/auditLogs';
 import { listEmployees } from '../data/employees';
 import {
   deleteSalaryAdvance,
   listSalaryAdvances,
   saveSalaryAdvance,
 } from '../data/salaryAdvances';
+import { diffFields } from '../lib/auditLog';
 import {
   collectMonthKeys,
   currentMonthKey,
   defaultActiveMonth,
   defaultDateForMonth,
   formatMonthLabel,
+  formatThaiShortDate,
   isMonthKey,
   shiftMonth,
 } from '../lib/ledgerMonth';
@@ -152,13 +155,25 @@ export default function SalaryAdvancesPanel({ onError, reloadToken = 0, onChange
     setFormError('');
     onError('');
     try {
-      await saveSalaryAdvance({
+      const savedAdvance = await saveSalaryAdvance({
         id: editing?.id,
         advanceDate,
         employeeId: targetEmp.id,
         employeeName: targetEmp.name,
         amount: amt,
         notes,
+      });
+      void recordAuditLog({
+        module: 'payroll',
+        operation: editing ? 'update' : 'create',
+        entityLabel: `เบิกเงินล่วงหน้า ${targetEmp.name} (${advanceDate})`,
+        entityId: savedAdvance.id,
+        changes: diffFields([
+          { label: 'รายชื่อผู้เบิก', before: editing?.employeeName, after: targetEmp.name },
+          { label: 'วันที่เบิก', before: editing?.advanceDate, after: advanceDate },
+          { label: 'จำนวนเงิน (บาท)', before: editing?.amount, after: amt },
+          { label: 'หมายเหตุ', before: editing?.notes, after: notes },
+        ]),
       });
       const savedMonth = advanceDate.slice(0, 7);
       if (isMonthKey(savedMonth)) {
@@ -167,8 +182,8 @@ export default function SalaryAdvancesPanel({ onError, reloadToken = 0, onChange
       }
       setMessage(
         editing
-          ? `แก้ไขรายการเบิกของ ${targetEmp.name} (${formatMoney(amt)} บาท) วันที่ ${advanceDate} แล้ว`
-          : `บันทึกเบิกเงินของ ${targetEmp.name} (${formatMoney(amt)} บาท) วันที่ ${advanceDate} แล้ว`,
+          ? `แก้ไขรายการเบิกของ ${targetEmp.name} (${formatMoney(amt)} บาท) วันที่ ${formatThaiShortDate(advanceDate)} แล้ว`
+          : `บันทึกเบิกเงินของ ${targetEmp.name} (${formatMoney(amt)} บาท) วันที่ ${formatThaiShortDate(advanceDate)} แล้ว`,
       );
       setOpen(false);
       setEditing(null);
@@ -186,11 +201,25 @@ export default function SalaryAdvancesPanel({ onError, reloadToken = 0, onChange
   };
 
   const onDelete = async (row: FaSalaryAdvance) => {
-    const ok = window.confirm(`ลบรายการเบิกของ ${row.employeeName} วันที่ ${row.advanceDate}?`);
+    const ok = window.confirm(
+      `ลบรายการเบิกของ ${row.employeeName} วันที่ ${formatThaiShortDate(row.advanceDate)}?`,
+    );
     if (!ok) return;
     try {
       await deleteSalaryAdvance(row.id);
-      setMessage(`ลบรายการเบิกของ ${row.employeeName} วันที่ ${row.advanceDate} แล้ว`);
+      void recordAuditLog({
+        module: 'payroll',
+        operation: 'delete',
+        entityLabel: `เบิกเงินล่วงหน้า ${row.employeeName} (${row.advanceDate})`,
+        entityId: row.id,
+        changes: diffFields([
+          { label: 'จำนวนเงิน (บาท)', before: row.amount, after: null },
+          { label: 'หมายเหตุ', before: row.notes, after: null },
+        ]),
+      });
+      setMessage(
+        `ลบรายการเบิกของ ${row.employeeName} วันที่ ${formatThaiShortDate(row.advanceDate)} แล้ว`,
+      );
       await reload({ silent: true });
       onChanged?.();
     } catch (err) {
@@ -199,7 +228,12 @@ export default function SalaryAdvancesPanel({ onError, reloadToken = 0, onChange
   };
 
   const columns: Column<FaSalaryAdvance>[] = [
-    { key: 'date', header: 'วันที่เบิก', render: (r) => r.advanceDate },
+    {
+      key: 'date',
+      header: 'วันที่เบิก',
+      className: 'whitespace-nowrap tabular-nums',
+      render: (r) => formatThaiShortDate(r.advanceDate),
+    },
     {
       key: 'name',
       header: 'รายชื่อคนเบิก',
@@ -248,20 +282,20 @@ export default function SalaryAdvancesPanel({ onError, reloadToken = 0, onChange
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <Card className="flex-1 p-3 sm:px-4">
+        <Card className="min-w-0 flex-1 p-3 sm:px-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="inline-flex flex-nowrap items-center gap-1.5">
+            <div className="flex w-full items-center gap-1.5 sm:inline-flex sm:w-auto">
               <Button
                 type="button"
                 variant="secondary"
-                className="min-h-10 min-w-10 shrink-0 px-0"
+                className="min-h-11 min-w-11 shrink-0 px-0 sm:min-h-10 sm:min-w-10"
                 aria-label="เดือนก่อน"
                 onClick={() => onMonthChange(shiftMonth(monthKey, -1))}
               >
                 ‹
               </Button>
               <Select
-                className="min-h-10 w-auto min-w-[10.5rem] py-2 font-medium"
+                className="min-h-11 min-w-0 flex-1 py-2 font-medium sm:min-h-10 sm:w-auto sm:flex-initial sm:min-w-[10.5rem]"
                 value={monthKey}
                 onChange={(e) => onMonthChange(e.target.value)}
                 aria-label="เดือนรายการเบิก"
@@ -278,7 +312,7 @@ export default function SalaryAdvancesPanel({ onError, reloadToken = 0, onChange
               <Button
                 type="button"
                 variant="secondary"
-                className="min-h-10 min-w-10 shrink-0 px-0"
+                className="min-h-11 min-w-11 shrink-0 px-0 sm:min-h-10 sm:min-w-10"
                 aria-label="เดือนถัดไป"
                 disabled={
                   shiftMonth(monthKey, 1) > currentMonthKey() &&

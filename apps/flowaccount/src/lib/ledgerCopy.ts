@@ -2,6 +2,7 @@ import type { CategoryKind, FaLedgerEntry } from '../types';
 import { formatMoney, LEDGER_PAID_BY_LABEL } from '../types';
 import { formatThaiShortDate } from './ledgerMonth';
 import { sumPaidByTotals } from './ledgerPaidBy';
+import { formatLedgerEntryDescription } from './ledgerPayer';
 
 function sanitizeTsvCell(value: string): string {
   return value.replace(/[\t\r\n]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
@@ -60,10 +61,11 @@ export function formatLedgerEntriesForLine(input: {
       const qty = entry.quantity ?? 1;
       const qtyPart = qty !== 1 ? ` x${formatMoney(qty)}` : '';
       const payerName = payerNameByEntryId?.get(entry.id) || '';
+      const displayDesc = formatLedgerEntryDescription(entry, undefined, payerName);
       const payerPart = payerName ? ` [ผู้จ่าย: ${payerName}]` : '';
       const paidByPart = entry.paidBy ? ` [ฝ่าย ${LEDGER_PAID_BY_LABEL[entry.paidBy]}]` : '';
       lines.push(
-        `${idx + 1}. ${formatThaiShortDate(entry.date)} | ${typeTag} ${entry.description}${catPart}${qtyPart} = ${formatMoney(entry.amount)} บาท${payerPart}${paidByPart}`,
+        `${idx + 1}. ${formatThaiShortDate(entry.date)} | ${typeTag} ${displayDesc}${catPart}${qtyPart} = ${formatMoney(entry.amount)} บาท${payerPart}${paidByPart}`,
       );
     });
   }
@@ -108,10 +110,11 @@ export function formatLedgerEntriesForTsv(input: {
     const typeLabel = entry.entryType === 'income' ? 'รับ' : 'จ่าย';
     const qty = entry.quantity ?? 1;
     const payerName = payerNameByEntryId?.get(entry.id) || '';
+    const displayDesc = formatLedgerEntryDescription(entry, undefined, payerName);
     const paidByLabel = entry.paidBy ? LEDGER_PAID_BY_LABEL[entry.paidBy] : '';
     return [
       sanitizeTsvCell(formatThaiShortDate(entry.date)),
-      sanitizeTsvCell(entry.description),
+      sanitizeTsvCell(displayDesc),
       sanitizeTsvCell(catName),
       typeLabel,
       String(qty),

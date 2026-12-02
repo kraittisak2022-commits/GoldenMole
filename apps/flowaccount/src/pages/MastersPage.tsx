@@ -1,6 +1,8 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react';
+import { recordAuditLog } from '../data/auditLogs';
 import { listEmployees, saveEmployee, setEmployeeInactive } from '../data/employees';
 import { listFleetAssets, saveFleetAsset, setFleetAssetInactive } from '../data/fleetAssets';
+import { diffEmployee, diffFleetAsset } from '../lib/auditLog';
 import { isNightGuardOnlyEmployee } from '../lib/payrollMeta';
 import type { EmployeeType, FaEmployee, FaFleetAsset } from '../types';
 import { EMPLOYEE_TYPE_LABEL, formatMoney } from '../types';
@@ -49,7 +51,14 @@ export default function MastersPage() {
     e.preventDefault();
     if (empPay === '') return;
     try {
-      await saveEmployee({ name: empName, type: empType, basePay: Number(empPay) });
+      const created = await saveEmployee({ name: empName, type: empType, basePay: Number(empPay) });
+      void recordAuditLog({
+        module: 'masters',
+        operation: 'create',
+        entityLabel: `พนักงาน ${created.name}`,
+        entityId: created.id,
+        changes: diffEmployee(null, created),
+      });
       setEmpOpen(false);
       setEmpName('');
       setEmpPay('');
@@ -63,7 +72,14 @@ export default function MastersPage() {
     e.preventDefault();
     if (fleetRate === '') return;
     try {
-      await saveFleetAsset({ name: fleetName, dailyRate: Number(fleetRate) });
+      const created = await saveFleetAsset({ name: fleetName, dailyRate: Number(fleetRate) });
+      void recordAuditLog({
+        module: 'masters',
+        operation: 'create',
+        entityLabel: `รถ/เครื่องจักร ${created.name}`,
+        entityId: created.id,
+        changes: diffFleetAsset(null, created),
+      });
       setFleetOpen(false);
       setFleetName('');
       setFleetRate('');
@@ -98,7 +114,24 @@ export default function MastersPage() {
         <Button
           variant="ghost"
           className="min-h-9"
-          onClick={() => void setEmployeeInactive(r.id, !r.inactive).then(reload)}
+          onClick={() =>
+            void setEmployeeInactive(r.id, !r.inactive).then(() => {
+              void recordAuditLog({
+                module: 'masters',
+                operation: 'update',
+                entityLabel: `พนักงาน ${r.name}`,
+                entityId: r.id,
+                changes: [
+                  {
+                    field: 'สถานะการใช้งาน',
+                    before: r.inactive ? 'ปิดใช้งาน' : 'ใช้งานปกติ',
+                    after: !r.inactive ? 'ปิดใช้งาน' : 'ใช้งานปกติ',
+                  },
+                ],
+              });
+              return reload();
+            })
+          }
         >
           {r.inactive ? 'เปิดใช้' : 'ปิดใช้'}
         </Button>
@@ -126,7 +159,24 @@ export default function MastersPage() {
         <Button
           variant="ghost"
           className="min-h-9"
-          onClick={() => void setFleetAssetInactive(r.id, !r.inactive).then(reload)}
+          onClick={() =>
+            void setFleetAssetInactive(r.id, !r.inactive).then(() => {
+              void recordAuditLog({
+                module: 'masters',
+                operation: 'update',
+                entityLabel: `รถ/เครื่องจักร ${r.name}`,
+                entityId: r.id,
+                changes: [
+                  {
+                    field: 'สถานะการใช้งาน',
+                    before: r.inactive ? 'ปิดใช้งาน' : 'ใช้งานปกติ',
+                    after: !r.inactive ? 'ปิดใช้งาน' : 'ใช้งานปกติ',
+                  },
+                ],
+              });
+              return reload();
+            })
+          }
         >
           {r.inactive ? 'เปิดใช้' : 'ปิดใช้'}
         </Button>

@@ -160,6 +160,7 @@ describe('excavatorSummary', () => {
     expect(sdlg.combinedTotal).toBe(5000);
 
     expect(summary.totals.days).toBe(2);
+    expect(summary.totals.gross).toBe(9200);
     expect(summary.totals.rental).toBe(7800);
     expect(summary.totals.driver).toBe(1400);
     expect(summary.totals.driverOtP1Amount).toBe(400);
@@ -319,5 +320,119 @@ describe('excavatorSummary', () => {
     expect(summary.machines[0].driverOtP1Amount).toBe(0);
     expect(summary.machines[0].driverOtP2Amount).toBe(200);
     expect(summary.machines[0].driverOtAmount).toBe(200);
+  });
+
+  it('marks พ่อหลวงพูล SDLG (E6210H) as half_month billing cycle and computes P1 (1-15) and P2 (16-end) breakdowns', () => {
+    const employees: FaEmployee[] = [
+      { id: 'emp-nik', name: 'พี่นิก', type: 'daily_driver', basePay: 700, inactive: false },
+    ];
+    const periodSummaries: FaWorkPeriodSummary[] = [
+      {
+        id: 'wps-p1',
+        periodKey: '2026-10:1-15',
+        employeeId: 'emp-nik',
+        paid: false,
+        specialAmount: 0,
+        advanceAmount: 0,
+        notes: serializeDailyPeriodMeta({
+          otHours: 3,
+          otRate: 100,
+          otAmount: 300,
+          nightCount: 0,
+          nightRate: 200,
+          nightAmount: 0,
+          note: '',
+        }),
+      },
+      {
+        id: 'wps-p2',
+        periodKey: '2026-10:16-end',
+        employeeId: 'emp-nik',
+        paid: false,
+        specialAmount: 0,
+        advanceAmount: 0,
+        notes: serializeDailyPeriodMeta({
+          otHours: 2,
+          otRate: 100,
+          otAmount: 200,
+          nightCount: 0,
+          nightRate: 200,
+          nightAmount: 0,
+          note: '',
+        }),
+      },
+    ];
+    const fleetLogs: FaFleetLog[] = [
+      {
+        id: 'f-p1-a',
+        workDate: '2026-10-05',
+        assetId: EXC_SDLG.id,
+        driverName: encodeFleetLogMeta({ kind: 'excavator_daily', driver: 'พี่นิก', driverWage: 700 }),
+        workDays: 1,
+        otAmount: 0,
+        incomeAmount: 0,
+        totalCost: 4000,
+        dailyRateSnapshot: 4000,
+        assetNameSnapshot: EXC_SDLG.name,
+      },
+      {
+        id: 'f-p1-b',
+        workDate: '2026-10-15',
+        assetId: EXC_SDLG.id,
+        driverName: encodeFleetLogMeta({ kind: 'excavator_daily', driver: 'พี่นิก', driverWage: 700 }),
+        workDays: 1,
+        otAmount: 0,
+        incomeAmount: 0,
+        totalCost: 4000,
+        dailyRateSnapshot: 4000,
+        assetNameSnapshot: EXC_SDLG.name,
+      },
+      {
+        id: 'f-p2-a',
+        workDate: '2026-10-16',
+        assetId: EXC_SDLG.id,
+        driverName: encodeFleetLogMeta({ kind: 'excavator_daily', driver: 'พี่นิก', driverWage: 700 }),
+        workDays: 1,
+        otAmount: 0,
+        incomeAmount: 0,
+        totalCost: 4000,
+        dailyRateSnapshot: 4000,
+        assetNameSnapshot: EXC_SDLG.name,
+      },
+    ];
+
+    const summary = buildExcavatorMonthlySummary({
+      monthKey: '2026-10',
+      excavators: [EXC_GOLDEN, EXC_SDLG],
+      fleetLogs,
+      employees,
+      periodSummaries,
+    });
+
+    expect(summary.machines[0].billingCycle).toBe('monthly');
+    const sdlg = summary.machines[1];
+    expect(sdlg.billingCycle).toBe('half_month');
+    expect(sdlg.p1).toEqual({
+      half: '1-15',
+      workedDays: 2,
+      grossTotal: 9400,
+      rentalTotal: 8000,
+      driverTotal: 1400,
+      driverOtHours: 3,
+      driverOtAmount: 300,
+      combinedTotal: 9700,
+    });
+    expect(sdlg.p2).toEqual({
+      half: '16-end',
+      workedDays: 1,
+      grossTotal: 4700,
+      rentalTotal: 4000,
+      driverTotal: 700,
+      driverOtHours: 2,
+      driverOtAmount: 200,
+      combinedTotal: 4900,
+    });
+    expect(sdlg.grossTotal).toBe(14100);
+    expect(sdlg.combinedTotal).toBe(14600);
   });
 });

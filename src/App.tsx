@@ -181,9 +181,7 @@ const MOCK_EMPLOYEES: Employee[] = [
     { id: '3', name: 'นายวิชัย การช่าง', nickname: 'ชัย', type: 'Monthly', baseWage: 18000 },
     { id: '4', name: 'นายมานะ อดทน', nickname: 'นะ', type: 'Daily', baseWage: 500 },
 ];
-const MOCK_PROJECTS: LandProject[] = [
-    { id: 'P1', name: 'แปลง A1', group: 'โครงการหนองจอก', sellerName: 'คุณสมศักดิ์', titleDeed: '12345', rai: 5, ngan: 2, sqWah: 50, fullPrice: 2000000, deposit: 50000, purchaseDate: '2023-11-15', status: 'Deposit' }
-];
+const MOCK_PROJECTS: LandProject[] = [];
 const MOCK_SETTINGS: AppSettings = {
     appName: 'Goldenmole Dashboard', appSubtext: 'ระบบจัดการ', appIcon: '/icons/icon-192.png', appIconDark: '/icons/icon-192.png',
     cars: ['รถแม็คโคร SK200-8 (น้องโกลเด้น)', 'รถแม็คโคร SK200-8 (พี่ยักษ์ใหญ่)', 'รถดรัมโอเว่น', 'รถดรัมนายก', 'รถดรัมนายกนิต'],

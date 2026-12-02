@@ -1,5 +1,6 @@
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Banknote, Landmark, RefreshCw } from 'lucide-react';
+import { Banknote, Landmark, Printer, RefreshCw } from 'lucide-react';
+import { recordAuditLog } from '../data/auditLogs';
 import { listEmployees, saveEmployee } from '../data/employees';
 import {
   canSyncGoldenMolePayrollMonth,
@@ -12,6 +13,7 @@ import {
   listWorkPeriodSummariesByMonth,
   saveWorkPeriodSummary,
 } from '../data/workPeriodSummaries';
+import { diffFields } from '../lib/auditLog';
 import {
   collectMonthKeys,
   currentMonthKey,
@@ -59,10 +61,20 @@ import type {
   FaWorkPeriodSummary,
   PayrollPaymentMethod,
 } from '../types';
-import { EMPLOYEE_TYPE_LABEL, formatMoney, newId, PAYROLL_PAYMENT_METHOD_LABEL } from '../types';
+import {
+  EMPLOYEE_TYPE_LABEL,
+  formatMoney,
+  LEDGER_PAID_BY_LABEL,
+  newId,
+  PAYROLL_PAYMENT_METHOD_LABEL,
+} from '../types';
 import MonthlyPayrollPanel from './MonthlyPayrollPanel';
 import NightGuardTablePanel, { type NightGuardRowData } from './NightGuardTablePanel';
 import PayrollPaymentSummaryPanel from './PayrollPaymentSummaryPanel';
+import PrintablePayrollTablePanel, {
+  type PrintableDailyWorkerRow,
+  type PrintableMonthlyWorkerRow,
+} from './PrintablePayrollTablePanel';
 import WorkDayCell from './WorkDayCell';
 import Button from './ui/Button';
 import Card from './ui/Card';
@@ -78,7 +90,8 @@ type ScheduleTab =
   | 'daily_driver'
   | 'night_guard'
   | 'monthly'
-  | 'payment_summary';
+  | 'payment_summary'
+  | 'print_table';
 type AddEmployeeOption = EmployeeType | 'night_guard';
 
 const SCHEDULE_TABS: { key: ScheduleTab; label: string }[] = [
@@ -88,6 +101,7 @@ const SCHEDULE_TABS: { key: ScheduleTab; label: string }[] = [
   { key: 'night_guard', label: 'คนนอนเฝ้าท่า' },
   { key: 'monthly', label: 'พนักงานรายเดือน' },
   { key: 'payment_summary', label: 'สรุปเงินสด / โอน' },
+  { key: 'print_table', label: 'ตารางพิมพ์ทั้งหมด' },
 ];
 
 const PAYMENT_METHOD_OPTIONS: ReadonlyArray<{ value: '' | PayrollPaymentMethod; label: string }> = [
@@ -128,6 +142,23 @@ function applyCellLogUpdate(
   return copy;
 }
 
+function formatWorkCellAuditValue(log: FaWorkLog | null | undefined): string {
+  if (!log) return 'ว่าง';
+  if (isLeaveLog(log)) return 'ลา';
+  const amt = Number(log.amount) || 0;
+  return amt > 0 ? `${formatMoney(amt)} บาท` : 'ว่าง';
+}
+
+function formatPaymentMethodAudit(method: PayrollPaymentMethod | null | undefined): string {
+  if (!method) return 'ไม่ระบุ';
+  return PAYROLL_PAYMENT_METHOD_LABEL[method] ?? method;
+}
+
+function formatPaidByAudit(paidBy: string | null | undefined): string {
+  if (!paidBy) return 'ไม่ระบุ';
+  return LEDGER_PAID_BY_LABEL[paidBy as keyof typeof LEDGER_PAID_BY_LABEL] ?? paidBy;
+}
+
 type Props = {
   initialMonthKey?: string;
   onError: (message: string) => void;
@@ -154,6 +185,7 @@ export default function WorkSchedulePanel({
   const [half, setHalf] = useState<PayHalf>('1-15');
   const [tab, setTab] = useState<ScheduleTab>('all_daily');
   const [includeMonthlyInPaymentSummary, setIncludeMonthlyInPaymentSummary] = useState(false);
+  const [pendingTablePrint, setPendingTablePrint] = useState(false);
   const [busy, setBusy] = useState(false);
   const [pendingCellSaves, setPendingCellSaves] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -583,6 +615,118 @@ export default function WorkSchedulePanel({
     [monthlyEmployees, monthlySummaryIndex, paymentDefaultByEmployee, advances, monthKey],
   );
 
+  const printableDailyRows = useMemo<PrintableDailyWorkerRow[]>(() => {
+    const rows: PrintableDailyWorkerRow[] = allDailyRowData.map((row) => {
+      const byDate = logIndex.get(row.emp.id);
+      const dayCells: Record<number, string> = {};
+      for (const d of dayNums) {
+        const cell = byDate?.get(dateForDay(monthKey, d));
+        const amt = Number(cell?.amount) || 0;
+        if (isLeaveLog(cell)) {
+          dayCells[d] = 'ลา';
+        } else if (amt > 0) {
+          dayCells[d] = formatMoney(amt);
+        }
+      }
+      return {
+        emp: row.emp,
+        groupLabel: row.emp.type === 'daily_driver' ? 'คนขับรถ' : 'รายวัน',
+        basePay: row.emp.basePay,
+        dayCells,
+        workedDays: row.totals.workedDays,
+        leaveDays: row.totals.leaveDays,
+        regularWage: row.totals.regularWage,
+        otHours: row.totals.otHours,
+        otAmount: row.totals.otAmount,
+        nightCount: row.totals.nightCount,
+        nightAmount: row.totals.nightAmount,
+        specialAmount: row.totals.specialAmount,
+        totalEarnings: row.totals.totalEarnings,
+        advanceAmount: row.totals.advanceAmount,
+        netPay: row.totals.netPay,
+        paymentMethod: row.paymentMethod,
+        paid: !!row.summary?.paid,
+        note: row.meta.note,
+      };
+    });
+
+    for (const row of nightGuardRowData) {
+      const isExtraNight = row.emp.type === 'monthly' || isNightGuardOnlyEmployee(row.emp);
+      if (!isExtraNight) continue;
+      if (row.totals.nightAmount <= 0 && !isNightGuardOnlyEmployee(row.emp)) continue;
+      const effectiveNightDays =
+        row.meta.nightDays && Object.keys(row.meta.nightDays).length > 0
+          ? row.meta.nightDays
+          : dayNums.length > 0 && row.meta.nightCount === dayNums.length
+            ? buildFullPeriodNightDays(dayNums, row.meta.nightRate)
+            : {};
+      const dayCells: Record<number, string> = {};
+      for (const d of dayNums) {
+        const amt = Number(effectiveNightDays[String(d)]) || 0;
+        if (amt > 0) dayCells[d] = formatMoney(amt);
+      }
+      rows.push({
+        emp: row.emp,
+        groupLabel: row.emp.type === 'monthly' ? 'เฝ้าท่า (รายเดือน)' : 'เฝ้าท่า',
+        basePay: row.meta.nightRate,
+        dayCells,
+        workedDays: 0,
+        leaveDays: 0,
+        regularWage: 0,
+        otHours: 0,
+        otAmount: 0,
+        nightCount: row.totals.nightCount,
+        nightAmount: row.totals.nightAmount,
+        specialAmount: 0,
+        totalEarnings: row.totals.nightAmount,
+        advanceAmount: 0,
+        netPay: row.totals.nightAmount,
+        paymentMethod: row.paymentMethod ?? null,
+        paid: !!row.summary?.paid,
+        note: row.meta.note,
+      });
+    }
+
+    return rows;
+  }, [allDailyRowData, nightGuardRowData, logIndex, dayNums, monthKey]);
+
+  const printableMonthlyRows = useMemo<PrintableMonthlyWorkerRow[]>(
+    () =>
+      monthlyEmployees.map((emp) => {
+        const s = monthlySummaryIndex.get(emp.id);
+        const meta = parseMonthlyPeriodMeta(s?.notes);
+        const paymentMethod = resolvePaymentMethod(
+          meta.paymentMethod,
+          paymentDefaultByEmployee.get(emp.id),
+        );
+        const adv = advances
+          .filter((a) => a.employeeId === emp.id && a.advanceDate.startsWith(monthKey))
+          .reduce((sum, a) => sum + (Number(a.amount) || 0), 0);
+        const totals = calcMonthlyPeriodTotals({
+          basePay: emp.basePay,
+          meta,
+          specialAmount: s?.specialAmount || 0,
+          advanceAmount: adv,
+        });
+        return {
+          emp,
+          position: meta.position || 'พนักงานประจำ',
+          paidByLabel: meta.paidBy ? LEDGER_PAID_BY_LABEL[meta.paidBy] : '',
+          basePay: totals.basePay,
+          positionAllowance: totals.positionAllowance,
+          otAmount: totals.otAmount,
+          otherIncome: totals.otherIncome,
+          totalEarnings: totals.totalEarnings,
+          advanceAmount: totals.advanceAmount,
+          netPay: totals.netPay,
+          paymentMethod,
+          paid: !!s?.paid,
+          note: meta.note,
+        };
+      }),
+    [monthlyEmployees, monthlySummaryIndex, paymentDefaultByEmployee, advances, monthKey],
+  );
+
   const visibleDailyPaymentSummary = useMemo(() => {
     const baseEntries: PayrollPaymentEntry[] =
       tab === 'daily_driver'
@@ -732,6 +876,13 @@ export default function WorkSchedulePanel({
         await Promise.allSettled(cellQueueRef.current.values());
       }
       const res = await syncGoldenMolePayrollMonth(monthKey, { mode: 'force' });
+      void recordAuditLog({
+        module: 'payroll',
+        operation: 'update',
+        entityLabel: `ดึงข้อมูลค่าแรง/ลาจากเว็บหลัก (${formatMonthLabel(monthKey)})`,
+        entityId: monthKey,
+        summary: `มาทำงาน ${res.stats.workedDayRecords} วันทำการ · ลา ${res.stats.leaveDayRecords} วัน · เบิก ${res.stats.advanceRecords} รายการ`,
+      });
       await reload({ silent: true, skipAutoSync: true });
       onEmployeesChanged?.();
       const advSuffix =
@@ -812,6 +963,13 @@ export default function WorkSchedulePanel({
       );
       if (excludedMatch) {
         await setEmployeeExcludedForPeriod(excludedMatch, false);
+        void recordAuditLog({
+          module: 'payroll',
+          operation: 'update',
+          entityLabel: excludedMatch.name,
+          entityId: excludedMatch.id,
+          changes: [{ field: 'สถานะรายชื่อในงวด', before: 'ซ่อนจากงวดนี้', after: 'แสดงในงวดนี้' }],
+        });
         setAddOpen(false);
         await reload({ silent: true, skipAutoSync: true });
         onEmployeesChanged?.();
@@ -833,6 +991,21 @@ export default function WorkSchedulePanel({
           notes: serializeEmployeePaymentDefault(initialPayMethod),
         });
       }
+      void recordAuditLog({
+        module: 'payroll',
+        operation: 'create',
+        entityLabel: created.name,
+        entityId: created.id,
+        changes: diffFields([
+          { label: 'ประเภทพนักงาน', before: null, after: EMPLOYEE_TYPE_LABEL[created.type] },
+          { label: 'เรทค่าจ้าง (บาท)', before: null, after: created.basePay },
+          {
+            label: 'ช่องทางรับเงินเริ่มต้น',
+            before: null,
+            after: initialPayMethod ? PAYROLL_PAYMENT_METHOD_LABEL[initialPayMethod] : null,
+          },
+        ]),
+      });
       setAddOpen(false);
       await reload({ skipAutoSync: true });
       onEmployeesChanged?.();
@@ -863,6 +1036,13 @@ export default function WorkSchedulePanel({
         await Promise.allSettled(cellQueueRef.current.values());
       }
       await setEmployeeExcludedForPeriod(emp, true);
+      void recordAuditLog({
+        module: 'payroll',
+        operation: 'delete',
+        entityLabel: `${emp.name} (${periodLabel})`,
+        entityId: emp.id,
+        changes: [{ field: 'สถานะรายชื่อในงวด', before: 'แสดงในงวดนี้', after: 'นำออกจากงวดนี้' }],
+      });
       await reload({ silent: true, skipAutoSync: true });
       onEmployeesChanged?.();
     } catch (err) {
@@ -876,6 +1056,13 @@ export default function WorkSchedulePanel({
     setBusy(true);
     try {
       await setEmployeeExcludedForPeriod(emp, false);
+      void recordAuditLog({
+        module: 'payroll',
+        operation: 'update',
+        entityLabel: emp.name,
+        entityId: emp.id,
+        changes: [{ field: 'สถานะรายชื่อในงวด', before: 'นำออกจากงวดนี้', after: 'ดึงรายชื่อกลับมา' }],
+      });
       await reload({ silent: true, skipAutoSync: true });
       onEmployeesChanged?.();
     } catch (err) {
@@ -897,6 +1084,19 @@ export default function WorkSchedulePanel({
         name: emp.name,
         type: emp.type,
         basePay: nextRate,
+      });
+      void recordAuditLog({
+        module: 'payroll',
+        operation: 'update',
+        entityLabel: emp.name,
+        entityId: emp.id,
+        changes: [
+          {
+            field: 'เรทค่าจ้างต่อวัน (บาท)',
+            before: formatMoney(previous),
+            after: formatMoney(nextRate),
+          },
+        ],
       });
       setEmployees((prev) => prev.map((e) => (e.id === saved.id ? saved : e)));
       onEmployeesChanged?.();
@@ -966,6 +1166,27 @@ export default function WorkSchedulePanel({
               notes: target.kind === 'leave' ? 'ลา' : '',
               existingId: persistedId,
             });
+
+            const beforeCell = formatWorkCellAuditValue(previousLog);
+            const afterCell = formatWorkCellAuditValue(
+              target.kind === 'clear' ? null : (saved ?? optimisticLog),
+            );
+            if (beforeCell !== afterCell) {
+              void recordAuditLog({
+                module: 'payroll',
+                operation:
+                  target.kind === 'clear' ? 'delete' : previousLog ? 'update' : 'create',
+                entityLabel: `${emp.name} (วันที่ ${workDate})`,
+                entityId: cellKey,
+                changes: [
+                  {
+                    field: 'ค่าแรง/สถานะรายวัน',
+                    before: beforeCell,
+                    after: afterCell,
+                  },
+                ],
+              });
+            }
 
             if (saved) persistedIdRef.current.set(cellKey, saved.id);
             else persistedIdRef.current.delete(cellKey);
@@ -1106,8 +1327,10 @@ export default function WorkSchedulePanel({
             ? buildFullPeriodNightDays(currentPeriodDays, curMeta.nightRate)
             : {};
       const nextDays: Record<string, number> = { ...baseDays };
-      if (amount != null && amount > 0) {
-        nextDays[String(day)] = Math.round(amount * 100) / 100;
+      const beforeNightAmt = Number(baseDays[String(day)]) || 0;
+      const afterNightAmt = amount != null && amount > 0 ? Math.round(amount * 100) / 100 : 0;
+      if (afterNightAmt > 0) {
+        nextDays[String(day)] = afterNightAmt;
       } else {
         delete nextDays[String(day)];
       }
@@ -1160,6 +1383,21 @@ export default function WorkSchedulePanel({
               advanceAmount: optimisticSummary.advanceAmount,
               notes: optimisticSummary.notes,
             });
+            if (beforeNightAmt !== afterNightAmt) {
+              void recordAuditLog({
+                module: 'payroll',
+                operation: 'update',
+                entityLabel: `คนนอนเฝ้าท่า ${emp.name} (วันที่ ${dateForDay(monthKeyRef.current, day)})`,
+                entityId: queueKey,
+                changes: [
+                  {
+                    field: 'ค่าเฝ้าท่ารายคืน',
+                    before: beforeNightAmt > 0 ? `${formatMoney(beforeNightAmt)} บาท` : 'ว่าง',
+                    after: afterNightAmt > 0 ? `${formatMoney(afterNightAmt)} บาท` : 'ว่าง',
+                  },
+                ],
+              });
+            }
             summaryIdRef.current.set(queueKey, saved.id);
             const patchId = (list: FaWorkPeriodSummary[]) =>
               list.map((s) =>
@@ -1200,6 +1438,10 @@ export default function WorkSchedulePanel({
       halfSummaryIndex.get(emp.id);
     const curMeta = parseDailyPeriodMeta(current?.notes);
     const nextMeta = patch.metaPatch ? { ...curMeta, ...patch.metaPatch } : curMeta;
+    const beforePaid = current?.paid ?? false;
+    const afterPaid = patch.paid ?? beforePaid;
+    const beforeSpecial = current?.specialAmount ?? 0;
+    const afterSpecial = patch.specialAmount ?? beforeSpecial;
     setBusy(true);
     try {
       await saveWorkPeriodSummary({
@@ -1208,10 +1450,32 @@ export default function WorkSchedulePanel({
           (current && !current.id.startsWith('optimistic-') ? current.id : undefined),
         periodKey: pKey,
         employeeId: emp.id,
-        paid: patch.paid ?? current?.paid ?? false,
-        specialAmount: patch.specialAmount ?? current?.specialAmount ?? 0,
+        paid: afterPaid,
+        specialAmount: afterSpecial,
         advanceAmount: 0,
         notes: serializeDailyPeriodMeta(nextMeta),
+      });
+      void recordAuditLog({
+        module: 'payroll',
+        operation: 'update',
+        entityLabel: `สรุปงวด ${pKey} — ${emp.name}`,
+        entityId: queueKey,
+        changes: diffFields([
+          { label: 'สถานะจ่ายเงินแล้ว', before: beforePaid, after: afterPaid },
+          { label: 'เงินพิเศษ (บาท)', before: beforeSpecial, after: afterSpecial },
+          { label: 'ชั่วโมง OT', before: curMeta.otHours, after: nextMeta.otHours },
+          { label: 'เงิน OT (บาท)', before: curMeta.otAmount, after: nextMeta.otAmount },
+          { label: 'จำนวนคืนเฝ้าท่า', before: curMeta.nightCount, after: nextMeta.nightCount },
+          { label: 'เรทเฝ้าท่า/คืน (บาท)', before: curMeta.nightRate, after: nextMeta.nightRate },
+          { label: 'รวมค่าเฝ้าท่า (บาท)', before: curMeta.nightAmount, after: nextMeta.nightAmount },
+          {
+            label: 'ฝ่ายที่ต้องจ่าย',
+            before: curMeta.paidBy ?? null,
+            after: nextMeta.paidBy ?? null,
+            format: (v) => formatPaidByAudit(v as string | null),
+          },
+          { label: 'หมายเหตุ', before: curMeta.note, after: nextMeta.note },
+        ]),
       });
       await reload({ silent: true });
     } catch (err) {
@@ -1282,6 +1546,17 @@ export default function WorkSchedulePanel({
           notes: serializeEmployeePaymentDefault(nextPaymentMethod),
         });
       }
+      void recordAuditLog({
+        module: 'payroll',
+        operation: existing ? 'update' : 'create',
+        entityLabel: `คนนอนเฝ้าท่า ${targetEmp.name} (${pKey})`,
+        entityId: targetEmp.id,
+        changes: diffFields([
+          { label: 'จำนวนคืนเฝ้าท่า', before: curMeta.nightCount, after: nextMeta.nightCount },
+          { label: 'เรทต่อคืน (บาท)', before: curMeta.nightRate, after: nextMeta.nightRate },
+          { label: 'รวมค่าเฝ้าท่า (บาท)', before: curMeta.nightAmount, after: nextMeta.nightAmount },
+        ]),
+      });
       await reload({ silent: true, skipAutoSync: true });
       if (!existing) {
         onEmployeesChanged?.();
@@ -1295,16 +1570,46 @@ export default function WorkSchedulePanel({
 
   const patchMonthlySummary = async (emp: FaEmployee, patch: { paid?: boolean; notes?: string }) => {
     const current = monthlySummaries.find((s) => s.employeeId === emp.id);
+    const beforePaid = current?.paid ?? false;
+    const afterPaid = patch.paid ?? beforePaid;
+    const beforeNotes = current?.notes ?? '';
+    const afterNotes = patch.notes ?? beforeNotes;
+    const beforeMeta = parseMonthlyPeriodMeta(beforeNotes);
+    const afterMeta = parseMonthlyPeriodMeta(afterNotes);
     setBusy(true);
     try {
       await saveWorkPeriodSummary({
         id: current?.id,
         periodKey: mKey,
         employeeId: emp.id,
-        paid: patch.paid ?? current?.paid ?? false,
+        paid: afterPaid,
         specialAmount: current?.specialAmount ?? 0,
         advanceAmount: 0,
-        notes: patch.notes ?? current?.notes ?? '',
+        notes: afterNotes,
+      });
+      void recordAuditLog({
+        module: 'payroll',
+        operation: 'update',
+        entityLabel: `เงินเดือน ${formatMonthLabel(monthKey)} — ${emp.name}`,
+        entityId: `${mKey}|${emp.id}`,
+        changes: diffFields([
+          { label: 'สถานะจ่ายเงินแล้ว', before: beforePaid, after: afterPaid },
+          { label: 'ตำแหน่ง', before: beforeMeta.position, after: afterMeta.position },
+          {
+            label: 'ค่าตำแหน่ง (บาท)',
+            before: beforeMeta.positionAllowance,
+            after: afterMeta.positionAllowance,
+          },
+          { label: 'ค่า OT (บาท)', before: beforeMeta.otAmount, after: afterMeta.otAmount },
+          { label: 'รายได้อื่นๆ (บาท)', before: beforeMeta.otherIncome, after: afterMeta.otherIncome },
+          {
+            label: 'ฝ่ายที่ต้องจ่าย',
+            before: beforeMeta.paidBy ?? null,
+            after: afterMeta.paidBy ?? null,
+            format: (v) => formatPaidByAudit(v as string | null),
+          },
+          { label: 'หมายเหตุ', before: beforeMeta.note, after: afterMeta.note },
+        ]),
       });
       await reload({ silent: true, skipAutoSync: true });
     } catch (err) {
@@ -1360,6 +1665,12 @@ export default function WorkSchedulePanel({
     };
 
     const currentDefault = previousDefaults.find((s) => s.employeeId === emp.id);
+    const prevEffectiveMethod = resolvePaymentMethod(
+      periodKind === 'monthly'
+        ? parseMonthlyPeriodMeta(current?.notes).paymentMethod
+        : parseDailyPeriodMeta(current?.notes).paymentMethod,
+      parseEmployeePaymentDefault(currentDefault?.notes),
+    );
     const optimisticDefaultSummary: FaWorkPeriodSummary = {
       id:
         currentDefault && !currentDefault.id.startsWith('optimistic-')
@@ -1419,6 +1730,21 @@ export default function WorkSchedulePanel({
         savedDefault,
       );
       setPaymentDefaults(paymentDefaultsRef.current);
+      if (prevEffectiveMethod !== nextMethod) {
+        void recordAuditLog({
+          module: 'payroll',
+          operation: 'update',
+          entityLabel: `${emp.name} (${targetPeriodKey})`,
+          entityId: queueKey,
+          changes: [
+            {
+              field: 'ช่องทางรับเงิน',
+              before: formatPaymentMethodAudit(prevEffectiveMethod),
+              after: formatPaymentMethodAudit(nextMethod),
+            },
+          ],
+        });
+      }
     } catch (err) {
       monthSummariesRef.current = previousMonthSummaries;
       setMonthSummaries(previousMonthSummaries);
@@ -1447,9 +1773,24 @@ export default function WorkSchedulePanel({
     }
   };
 
+  useEffect(() => {
+    if (!pendingTablePrint || loading || tab !== 'print_table') return;
+    setPendingTablePrint(false);
+    window.print();
+  }, [pendingTablePrint, loading, tab]);
+
+  const handleOpenAndPrintTable = () => {
+    if (tab !== 'print_table') {
+      setTab('print_table');
+      setPendingTablePrint(true);
+    } else {
+      window.print();
+    }
+  };
+
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 print:hidden">
         <div className="flex flex-wrap gap-2" role="tablist" aria-label="ประเภทพนักงาน">
           {SCHEDULE_TABS.map((t) => (
             <Button
@@ -1464,12 +1805,23 @@ export default function WorkSchedulePanel({
             </Button>
           ))}
         </div>
-        <Button type="button" onClick={openAddModal}>
-          เพิ่มรายชื่อ
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={loading}
+            onClick={handleOpenAndPrintTable}
+          >
+            <Printer size={15} aria-hidden />
+            พิมพ์ตารางทั้งหมด
+          </Button>
+          <Button type="button" onClick={openAddModal}>
+            เพิ่มรายชื่อ
+          </Button>
+        </div>
       </div>
 
-      <Card className="space-y-3 p-3 sm:px-4">
+      <Card className="space-y-3 p-3 sm:px-4 print:hidden">
         <div className="flex flex-wrap items-center gap-3">
           <div className="inline-flex flex-nowrap items-center gap-1.5">
             <Button
@@ -1558,6 +1910,10 @@ export default function WorkSchedulePanel({
           <p className="text-xs text-muted">
             ตารางสรุปเงินเดือนพนักงานประจำ (รายเดือน) · หักเบิกล่วงหน้าดึงจากแท็บ “รายการเบิกเงิน” อัตโนมัติ · กำหนดฝ่ายที่ต้องจ่าย (A / B / A และ B) และช่องทางรับเงิน (เงินสด / เงินโอน) ได้โดยตรง
           </p>
+        ) : tab === 'print_table' ? (
+          <p className="text-xs text-muted">
+            ตารางพร้อมพิมพ์เงินเดือนและค่าแรงพนักงานทั้งหมด — เลือกพิมพ์ตารางเต็มพร้อมวันที่รายวัน (A4 แนวนอน) หรือตารางสรุปยอด (A4 แนวตั้ง) และติ๊กรวมพนักงานประจำรายเดือนได้
+          </p>
         ) : tab === 'payment_summary' ? (
           <p className="text-xs text-muted">
             สรุปยอดเตรียมเงินสดและยอดเงินโอนแยกตามรายชื่อพนักงานทั้งหมด — สามารถเลือกงวด 1 / งวด 2 และติ๊กรวมพนักงานประจำรายเดือนเพื่อเตรียมจ่ายพร้อมกันได้
@@ -1586,7 +1942,21 @@ export default function WorkSchedulePanel({
         ) : null}
       </Card>
 
-      {tab === 'payment_summary' ? (
+      {tab === 'print_table' ? (
+        loading ? (
+          <p className="text-sm text-muted">กำลังโหลดตารางพิมพ์เงินเดือนและค่าแรง…</p>
+        ) : (
+          <PrintablePayrollTablePanel
+            monthKey={monthKey}
+            half={half}
+            dayNums={dayNums}
+            dailyRows={printableDailyRows}
+            monthlyRows={printableMonthlyRows}
+            includeMonthly={includeMonthlyInPaymentSummary}
+            onToggleIncludeMonthly={setIncludeMonthlyInPaymentSummary}
+          />
+        )
+      ) : tab === 'payment_summary' ? (
         loading ? (
           <p className="text-sm text-muted">กำลังโหลดสรุปรายการเตรียมเงินสด / เงินโอน…</p>
         ) : (
@@ -1832,7 +2202,7 @@ export default function WorkSchedulePanel({
                   <tr className="bg-slate-100 text-ink">
                     <th className="px-1.5 py-2 text-center font-medium">#</th>
                     <th className="px-1.5 py-2 text-center font-medium">รับแล้ว</th>
-                    <th className="sticky left-0 z-10 bg-slate-100 px-2 py-2 font-medium">รายชื่อ</th>
+                    <th className="md:sticky md:left-0 md:z-10 bg-slate-100 px-2 py-2 font-medium">รายชื่อ</th>
                     <th className="px-1.5 py-2 text-right font-medium">เรท/วัน</th>
                     {dayNums.map((d) => (
                       <th
@@ -1881,7 +2251,7 @@ export default function WorkSchedulePanel({
                           />
                         </td>
                         <td
-                          className={`sticky left-0 z-10 px-2 py-1.5 font-medium text-ink whitespace-nowrap transition-colors duration-75 group-hover:bg-sky-50 ${
+                          className={`md:sticky md:left-0 md:z-10 px-2 py-1.5 font-medium text-ink whitespace-nowrap transition-colors duration-75 group-hover:bg-sky-50 ${
                             index % 2 === 1 ? 'bg-white' : 'bg-slate-50'
                           }`}
                         >
@@ -2058,7 +2428,7 @@ export default function WorkSchedulePanel({
                     );
                   })}
                   <tr className="border-t-2 border-border bg-orange-100 font-semibold text-ink">
-                    <td className="sticky left-0 z-10 bg-orange-100 px-2 py-2" colSpan={4}>
+                    <td className="md:sticky md:left-0 md:z-10 bg-orange-100 px-2 py-2" colSpan={4}>
                       รวมทั้งหมด ({dailyRowData.length} คน)
                     </td>
                     {dayNums.map((d) => (

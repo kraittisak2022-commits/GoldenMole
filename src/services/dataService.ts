@@ -623,13 +623,15 @@ export const seedDefaultData = async (
         }
     }
 
-    // Seed projects
-    const { count: projCount, error: projCountError } = await supabase.from('land_projects').select('*', { count: 'exact', head: true });
-    if (projCountError) console.error('seedDefaultData project count failed:', projCountError);
-    else if (projCount === 0) {
-        console.log('Seeding land projects...');
-        for (const proj of defaultProjects) {
-            await saveProject(proj);
+    // Seed projects only when non-empty defaults are explicitly provided
+    if (defaultProjects.length > 0) {
+        const { count: projCount, error: projCountError } = await supabase.from('land_projects').select('*', { count: 'exact', head: true });
+        if (projCountError) console.error('seedDefaultData project count failed:', projCountError);
+        else if (projCount === 0) {
+            console.log('Seeding land projects...');
+            for (const proj of defaultProjects) {
+                await saveProject(proj);
+            }
         }
     }
 

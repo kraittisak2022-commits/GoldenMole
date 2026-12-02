@@ -45,7 +45,6 @@ import type {
 import {
   EMPLOYEE_TYPE_LABEL,
   formatMoney,
-  LEDGER_PAID_BY_LABEL,
   PAYROLL_PAYMENT_METHOD_LABEL,
 } from '../types';
 import Button from './ui/Button';
@@ -95,7 +94,6 @@ function formatSlipSignDate(isoDate: string): string {
 
 interface DailySlipItem {
   emp: FaEmployee;
-  empIndex: number;
   totals: DailyPeriodTotals;
   meta: DailyPeriodMeta;
   paymentMethod: PayrollPaymentMethod | null;
@@ -106,7 +104,6 @@ interface DailySlipItem {
 
 interface MonthlySlipItem {
   emp: FaEmployee;
-  empIndex: number;
   totals: MonthlyPeriodTotals;
   meta: MonthlyPeriodMeta;
   paymentMethod: PayrollPaymentMethod | null;
@@ -123,7 +120,7 @@ function DailySlipSheet({
   signDateLabel: string;
   pageBreakBefore: boolean;
 }) {
-  const { emp, empIndex, totals, meta, paymentMethod, offDays, periodLabel } = slip;
+  const { emp, totals, meta, paymentMethod, offDays, periodLabel } = slip;
   const roleLabel = isNightGuardOnlyEmployee(emp) ? 'คนนอนเฝ้าท่า' : EMPLOYEE_TYPE_LABEL[emp.type];
 
   return (
@@ -144,14 +141,10 @@ function DailySlipSheet({
         </p>
       </header>
 
-      <dl className="mt-5 grid grid-cols-2 gap-x-6 gap-y-2.5 rounded-md bg-slate-50 p-4 text-sm print:mt-2.5 print:grid-cols-3 print:gap-x-3 print:gap-y-1.5 print:p-2.5 print:text-xs">
+      <dl className="mt-5 grid grid-cols-2 gap-x-6 gap-y-2.5 rounded-md bg-slate-50 p-4 text-sm print:mt-2.5 print:grid-cols-2 print:gap-x-3 print:gap-y-1.5 print:p-2.5 print:text-xs">
         <div>
           <dt className="text-xs text-muted print:text-[10px]">รายชื่อคนงาน</dt>
           <dd className="font-semibold text-ink">{emp.name}</dd>
-        </div>
-        <div>
-          <dt className="text-xs text-muted print:text-[10px]">รหัส / ลำดับ</dt>
-          <dd className="tabular-nums">{empIndex}</dd>
         </div>
         <div>
           <dt className="text-xs text-muted print:text-[10px]">แผนก / หน้าที่</dt>
@@ -173,7 +166,8 @@ function DailySlipSheet({
         <h4 className="text-xs font-semibold uppercase tracking-wide text-muted print:text-[10px]">
           รายการได้ (Earnings)
         </h4>
-        <table className="mt-2 w-full text-sm print:mt-1 print:text-xs">
+        <div className="mt-2 overflow-x-auto print:mt-1 print:overflow-visible">
+        <table className="w-full text-xs sm:text-sm print:text-xs">
           <thead>
             <tr className="border-b border-border text-left text-xs text-muted print:text-[11px]">
               <th className="py-2 font-medium print:py-1">รายการ</th>
@@ -213,6 +207,7 @@ function DailySlipSheet({
             </tr>
           </tbody>
         </table>
+        </div>
       </div>
 
       <div className="mt-5 grid grid-cols-2 gap-3 rounded-md border border-border p-3 text-xs sm:grid-cols-4 print:mt-2.5 print:grid-cols-4 print:gap-2 print:p-2 print:text-[11px]">
@@ -260,14 +255,14 @@ function DailySlipSheet({
         {meta.note ? <p className="mt-1 text-xs text-muted print:text-[11px]">หมายเหตุ: {meta.note}</p> : null}
       </div>
 
-      <div className="mt-14 grid grid-cols-2 gap-8 text-center text-xs text-muted print:mt-6 print:gap-4 print:text-[11px]">
+      <div className="mt-10 grid grid-cols-1 gap-6 text-center text-xs text-muted xs:grid-cols-2 xs:gap-4 sm:mt-14 sm:gap-8 print:mt-6 print:grid-cols-2 print:gap-4 print:text-[11px]">
         <div>
-          <div className="mx-auto mb-2 h-10 w-44 border-b border-border print:mb-1.5 print:h-7 print:w-36" />
+          <div className="mx-auto mb-2 h-10 w-full max-w-[11rem] border-b border-border print:mb-1.5 print:h-7 print:w-36" />
           <p>ผู้จ่ายเงิน / ผู้มีอำนาจอนุมัติ</p>
           <p className="mt-1 print:mt-0.5">{signDateLabel}</p>
         </div>
         <div>
-          <div className="mx-auto mb-2 h-10 w-44 border-b border-border print:mb-1.5 print:h-7 print:w-36" />
+          <div className="mx-auto mb-2 h-10 w-full max-w-[11rem] border-b border-border print:mb-1.5 print:h-7 print:w-36" />
           <p>ผู้รับเงิน ({emp.name})</p>
           <p className="mt-1 print:mt-0.5">{signDateLabel}</p>
         </div>
@@ -287,7 +282,7 @@ function MonthlySlipSheet({
   signDateLabel: string;
   pageBreakBefore: boolean;
 }) {
-  const { emp, empIndex, totals, meta, paymentMethod, periodLabel } = slip;
+  const { emp, totals, meta, paymentMethod, periodLabel } = slip;
 
   return (
     <div
@@ -307,14 +302,10 @@ function MonthlySlipSheet({
         </p>
       </header>
 
-      <dl className="mt-5 grid grid-cols-2 gap-x-6 gap-y-2.5 rounded-md bg-slate-50 p-4 text-sm print:mt-2.5 print:grid-cols-3 print:gap-x-3 print:gap-y-1.5 print:p-2.5 print:text-xs">
+      <dl className="mt-5 grid grid-cols-2 gap-x-6 gap-y-2.5 rounded-md bg-slate-50 p-4 text-sm print:mt-2.5 print:grid-cols-2 print:gap-x-3 print:gap-y-1.5 print:p-2.5 print:text-xs">
         <div>
           <dt className="text-xs text-muted print:text-[10px]">รายชื่อพนักงาน</dt>
           <dd className="font-semibold text-ink">{emp.name}</dd>
-        </div>
-        <div>
-          <dt className="text-xs text-muted print:text-[10px]">รหัส / ลำดับ</dt>
-          <dd className="tabular-nums">{empIndex}</dd>
         </div>
         <div>
           <dt className="text-xs text-muted print:text-[10px]">ตำแหน่ง / แผนก</dt>
@@ -324,12 +315,6 @@ function MonthlySlipSheet({
           <dt className="text-xs text-muted print:text-[10px]">งวดประจำเดือน</dt>
           <dd>{formatMonthLabel(monthKey)}</dd>
         </div>
-        {meta.paidBy ? (
-          <div>
-            <dt className="text-xs text-muted print:text-[10px]">ฝ่ายที่รับผิดชอบจ่าย</dt>
-            <dd className="font-medium text-ink">ฝ่าย {LEDGER_PAID_BY_LABEL[meta.paidBy]}</dd>
-          </div>
-        ) : null}
         {paymentMethod ? (
           <div>
             <dt className="text-xs text-muted print:text-[10px]">ช่องทางรับเงิน</dt>
@@ -342,7 +327,8 @@ function MonthlySlipSheet({
         <h4 className="text-xs font-semibold uppercase tracking-wide text-muted print:text-[10px]">
           รายการได้ (Earnings)
         </h4>
-        <table className="mt-2 w-full text-sm print:mt-1 print:text-xs">
+        <div className="mt-2 overflow-x-auto print:mt-1 print:overflow-visible">
+        <table className="w-full text-xs sm:text-sm print:text-xs">
           <thead>
             <tr className="border-b border-border text-left text-xs text-muted print:text-[11px]">
               <th className="py-2 font-medium print:py-1">รายการ</th>
@@ -377,6 +363,7 @@ function MonthlySlipSheet({
             </tr>
           </tbody>
         </table>
+        </div>
       </div>
 
       <div className="mt-5 print:mt-3">
@@ -403,14 +390,14 @@ function MonthlySlipSheet({
         {meta.note ? <p className="mt-1 text-xs text-muted print:text-[11px]">หมายเหตุ: {meta.note}</p> : null}
       </div>
 
-      <div className="mt-14 grid grid-cols-2 gap-8 text-center text-xs text-muted print:mt-6 print:gap-4 print:text-[11px]">
+      <div className="mt-10 grid grid-cols-1 gap-6 text-center text-xs text-muted xs:grid-cols-2 xs:gap-4 sm:mt-14 sm:gap-8 print:mt-6 print:grid-cols-2 print:gap-4 print:text-[11px]">
         <div>
-          <div className="mx-auto mb-2 h-10 w-44 border-b border-border print:mb-1.5 print:h-7 print:w-36" />
+          <div className="mx-auto mb-2 h-10 w-full max-w-[11rem] border-b border-border print:mb-1.5 print:h-7 print:w-36" />
           <p>ผู้จ่ายเงิน / ผู้มีอำนาจอนุมัติ</p>
           <p className="mt-1 print:mt-0.5">{signDateLabel}</p>
         </div>
         <div>
-          <div className="mx-auto mb-2 h-10 w-44 border-b border-border print:mb-1.5 print:h-7 print:w-36" />
+          <div className="mx-auto mb-2 h-10 w-full max-w-[11rem] border-b border-border print:mb-1.5 print:h-7 print:w-36" />
           <p>ผู้รับเงิน / พนักงาน ({emp.name})</p>
           <p className="mt-1 print:mt-0.5">{signDateLabel}</p>
         </div>
@@ -589,7 +576,7 @@ export default function LivePayslipPanel({
     if (mode !== 'daily') return [];
     const pKey = periodKey(monthKey, half);
     const periodLabel = `งวดวันที่ ${dayNums[0] ?? 1} – ${dayNums[dayNums.length - 1] ?? 15} ${formatMonthLabel(monthKey)}`;
-    return filteredEmployees.map((emp, idx) => {
+    return filteredEmployees.map((emp) => {
       const empLogs = workLogs.filter((l) => l.employeeId === emp.id && periodDateSet.has(l.workDate));
       const sumRow = summaries.find((s) => s.periodKey === pKey && s.employeeId === emp.id);
       const meta = parseDailyPeriodMeta(sumRow?.notes);
@@ -609,7 +596,6 @@ export default function LivePayslipPanel({
       const offDays = Math.max(0, dayNums.length - totals.workedDays);
       return {
         emp,
-        empIndex: idx + 1,
         totals,
         meta,
         paymentMethod,
@@ -646,7 +632,7 @@ export default function LivePayslipPanel({
     if (mode !== 'monthly') return [];
     const mKey = monthlyPeriodKey(monthKey);
     const periodLabel = `งวดวันที่ 1 – ${daysInMonth(monthKey)} ${formatMonthLabel(monthKey)}`;
-    return filteredEmployees.map((emp, idx) => {
+    return filteredEmployees.map((emp) => {
       const sumRow = summaries.find((s) => s.periodKey === mKey && s.employeeId === emp.id);
       const meta = parseMonthlyPeriodMeta(sumRow?.notes);
       const paymentMethod = resolvePaymentMethod(
@@ -664,7 +650,6 @@ export default function LivePayslipPanel({
       });
       return {
         emp,
-        empIndex: idx + 1,
         totals,
         meta,
         paymentMethod,

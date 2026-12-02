@@ -38,6 +38,41 @@
   .tabular-nums {
     font-variant-numeric: tabular-nums;
   }
+
+  select optgroup {
+    font-weight: 700;
+    font-style: normal;
+    background-color: #f1f5f9;
+    color: #334155;
+  }
+
+  select optgroup.fa-optgroup-income {
+    background-color: #ecfdf5;
+    color: #065f46;
+  }
+
+  select optgroup.fa-optgroup-project {
+    background-color: #fef3c7;
+    color: #92400e;
+  }
+
+  select optgroup.fa-optgroup-expense {
+    background-color: #f1f5f9;
+    color: #334155;
+  }
+
+  select optgroup.fa-optgroup-both {
+    background-color: #e0f2fe;
+    color: #075985;
+  }
+
+  select optgroup option {
+    font-weight: 400;
+    font-style: normal;
+    background-color: #ffffff;
+    color: #0f172a;
+    padding: 4px 8px;
+  }
 }
 
 @layer utilities {

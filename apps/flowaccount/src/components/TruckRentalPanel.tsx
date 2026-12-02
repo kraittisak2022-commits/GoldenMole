@@ -5,7 +5,7 @@ import {
   getTruckTypeLabel,
   parseFleetLogMeta,
 } from '../lib/fleetMeta';
-import { defaultDateForMonth, formatMonthLabel } from '../lib/ledgerMonth';
+import { defaultDateForMonth, formatMonthLabel, formatThaiShortDate } from '../lib/ledgerMonth';
 import { dateForDay, daysForHalf, periodKey, type PayHalf } from '../lib/workSchedule';
 import type { FaFleetAsset, FaFleetLog } from '../types';
 import { formatMoney } from '../types';
@@ -31,7 +31,14 @@ type Props = {
     existing?: FaFleetLog;
     nextCost: number;
   }) => Promise<void>;
+  onTogglePaid?: (input: {
+    truck: FaFleetAsset;
+    periodLogs: FaFleetLog[];
+    paid: boolean;
+  }) => Promise<void>;
   onAddTrip: (input: {
+    id?: string;
+    previousLog?: FaFleetLog;
     truck: FaFleetAsset;
     workDate: string;
     periodKey: string;
@@ -56,12 +63,14 @@ export default function TruckRentalPanel({
   logs,
   busy,
   onToggleDaily,
+  onTogglePaid,
   onAddTrip,
   onDeleteLog,
   onAddTruck,
   onOpenSlip,
 }: Props) {
   const [tripOpen, setTripOpen] = useState(false);
+  const [editingTrip, setEditingTrip] = useState<FaFleetLog | null>(null);
   const [truckOpen, setTruckOpen] = useState(false);
 
   const [tripTruckId, setTripTruckId] = useState('');
@@ -107,22 +116,30 @@ export default function TruckRentalPanel({
     () =>
       trucks.map((truck, idx) => {
         const byDate = dailyLogsByTruckDate.get(truck.id);
+        const periodLogs: FaFleetLog[] = [];
         let days = 0;
         let cost = 0;
         let statusNote = '';
+        let paidCount = 0;
         for (const d of dayNums) {
           const log = byDate?.get(dateForDay(monthKey, d));
           if (!log) continue;
+          periodLogs.push(log);
           days += Number(log.workDays) || 0;
           cost += Number(log.totalCost) || 0;
           const m = parseFleetLogMeta(log.driverName);
-          if (m.kind === 'truck_daily' && m.note) statusNote = m.note;
+          if (m.kind === 'truck_daily') {
+            if (m.paid) paidCount += 1;
+            if (m.note) statusNote = m.note;
+          }
         }
         return {
           index: idx + 1,
           truck,
           truckType: getTruckTypeLabel(truck),
           byDate,
+          periodLogs,
+          paid: periodLogs.length > 0 && paidCount === periodLogs.length,
           days: Math.round(days * 100) / 100,
           cost,
           statusNote,
@@ -183,14 +200,64 @@ export default function TruckRentalPanel({
     };
   }, [logs, monthKey]);
 
+  const openAddTrip = () => {
+    setEditingTrip(null);
+    setTripTruckId(trucks[0]?.id || '');
+    setTripDate(defaultDateForMonth(monthKey));
+    setTripDriver('');
+    setTripRoute('');
+    setTripCount(1);
+    setTripRate(300);
+    setTripAdvance(0);
+    setTripNote('');
+    setTripOpen(true);
+  };
+
+  const openEditTrip = (log: FaFleetLog) => {
+    const meta = parseFleetLogMeta(log.driverName);
+    const tripMeta = meta.kind === 'truck_trip' ? meta : null;
+    setEditingTrip(log);
+    setTripTruckId(log.assetId);
+    setTripDate(log.workDate);
+    setTripDriver(tripMeta?.driver || '');
+    setTripRoute(tripMeta?.route || '');
+    setTripCount(log.workDays || 1);
+    setTripRate(log.dailyRateSnapshot);
+    setTripAdvance(tripMeta?.advance || 0);
+    setTripNote(tripMeta?.note || '');
+    setTripOpen(true);
+  };
+
+  const closeTripModal = () => {
+    setTripOpen(false);
+    setEditingTrip(null);
+  };
+
+  const editingTripMeta = useMemo(() => {
+    if (!editingTrip) return null;
+    const meta = parseFleetLogMeta(editingTrip.driverName);
+    return meta.kind === 'truck_trip' ? meta : null;
+  }, [editingTrip]);
+
   const submitTrip = async (e: FormEvent) => {
     e.preventDefault();
-    const truck = trucks.find((t) => t.id === (tripTruckId || trucks[0]?.id));
+    const targetTruckId = tripTruckId || trucks[0]?.id || editingTrip?.assetId || '';
+    const truck =
+      trucks.find((t) => t.id === targetTruckId) ??
+      (editingTrip && targetTruckId === editingTrip.assetId
+        ? {
+            id: editingTrip.assetId,
+            name: editingTrip.assetNameSnapshot,
+            dailyRate: editingTrip.dailyRateSnapshot,
+            inactive: false,
+          }
+        : undefined);
     if (!truck) return;
     await onAddTrip({
+      ...(editingTrip ? { id: editingTrip.id, previousLog: editingTrip } : {}),
       truck,
       workDate: tripDate,
-      periodKey: pKey,
+      periodKey: editingTripMeta?.periodKey || pKey,
       driver: tripDriver,
       route: tripRoute,
       trips: Number(tripCount) || 1,
@@ -198,7 +265,7 @@ export default function TruckRentalPanel({
       advance: Number(tripAdvance) || 0,
       note: tripNote,
     });
-    setTripOpen(false);
+    closeTripModal();
     setTripDriver('');
     setTripRoute('');
     setTripCount(1);
@@ -226,7 +293,7 @@ export default function TruckRentalPanel({
               </>
             ) : null}
             <div
-              className="inline-flex flex-wrap items-center rounded-DEFAULT border border-border bg-slate-100/80 p-1"
+              className="grid w-full grid-cols-2 gap-1 rounded-DEFAULT border border-border bg-slate-100/80 p-1 sm:inline-flex sm:w-auto sm:items-center"
               role="group"
               aria-label="เลือกงวด"
             >
@@ -234,7 +301,7 @@ export default function TruckRentalPanel({
                 type="button"
                 aria-pressed={half === '1-15'}
                 onClick={() => onHalfChange('1-15')}
-                className={`min-h-9 rounded-sm px-3 py-1.5 text-sm font-medium transition-colors ${
+                className={`min-h-10 rounded-sm px-2.5 py-1.5 text-xs font-medium transition-colors sm:min-h-9 sm:px-3 sm:text-sm ${
                   half === '1-15'
                     ? 'bg-accent text-white shadow-sm'
                     : 'text-muted hover:text-ink'
@@ -246,7 +313,7 @@ export default function TruckRentalPanel({
                 type="button"
                 aria-pressed={half === '16-end'}
                 onClick={() => onHalfChange('16-end')}
-                className={`min-h-9 rounded-sm px-3 py-1.5 text-sm font-medium transition-colors ${
+                className={`min-h-10 rounded-sm px-2.5 py-1.5 text-xs font-medium transition-colors sm:min-h-9 sm:px-3 sm:text-sm ${
                   half === '16-end'
                     ? 'bg-accent text-white shadow-sm'
                     : 'text-muted hover:text-ink'
@@ -263,11 +330,7 @@ export default function TruckRentalPanel({
             <Button
               type="button"
               className="min-h-10"
-              onClick={() => {
-                setTripTruckId(trucks[0]?.id || '');
-                setTripDate(defaultDateForMonth(monthKey));
-                setTripOpen(true);
-              }}
+              onClick={openAddTrip}
             >
               + เพิ่มงานรายเที่ยว
             </Button>
@@ -322,8 +385,9 @@ export default function TruckRentalPanel({
             <thead>
               <tr className="bg-slate-100 text-ink">
                 <th className="px-2 py-2 text-center font-medium">#</th>
+                <th className="px-2 py-2 text-center font-medium whitespace-nowrap">รับเงินแล้ว</th>
                 <th className="px-2 py-2 font-medium whitespace-nowrap">ประเภทรถ</th>
-                <th className="sticky left-0 z-10 bg-slate-100 px-2 py-2 font-medium whitespace-nowrap">ชื่อรถ</th>
+                <th className="md:sticky md:left-0 md:z-10 bg-slate-100 px-2 py-2 font-medium whitespace-nowrap">ชื่อรถ</th>
                 <th className="px-2 py-2 text-right font-medium whitespace-nowrap">ค่าเช่า/วัน</th>
                 {dayNums.map((d) => (
                   <th key={d} className="min-w-12 px-1 py-2 text-center font-medium tabular-nums">
@@ -340,8 +404,24 @@ export default function TruckRentalPanel({
               {truckRows.map((row) => (
                 <tr key={row.truck.id} className={row.index % 2 === 1 ? 'bg-white' : 'bg-slate-50/70'}>
                   <td className="px-2 py-1.5 text-center tabular-nums text-muted">{row.index}</td>
+                  <td className="px-2 py-1.5 text-center">
+                    <input
+                      type="checkbox"
+                      checked={row.paid}
+                      disabled={busy || row.periodLogs.length === 0 || !onTogglePaid}
+                      onChange={(e) =>
+                        void onTogglePaid?.({
+                          truck: row.truck,
+                          periodLogs: row.periodLogs,
+                          paid: e.target.checked,
+                        })
+                      }
+                      aria-label={`รับเงินแล้ว ${row.truck.name}`}
+                      className="h-4 w-4 cursor-pointer accent-accent disabled:cursor-not-allowed disabled:opacity-40"
+                    />
+                  </td>
                   <td className="px-2 py-1.5 whitespace-nowrap text-muted">{row.truckType}</td>
-                  <td className="sticky left-0 z-10 bg-inherit px-2 py-1.5 font-medium text-ink whitespace-nowrap">
+                  <td className="md:sticky md:left-0 md:z-10 bg-inherit px-2 py-1.5 font-medium text-ink whitespace-nowrap">
                     {row.truck.name}
                   </td>
                   <td className="px-2 py-1.5 text-right tabular-nums text-muted">
@@ -395,7 +475,7 @@ export default function TruckRentalPanel({
                 </tr>
               ))}
               <tr className="border-t-2 border-border bg-orange-100 font-semibold text-ink">
-                <td className="sticky left-0 z-10 bg-orange-100 px-2 py-2" colSpan={4}>
+                <td className="md:sticky md:left-0 md:z-10 bg-orange-100 px-2 py-2" colSpan={5}>
                   รวมทั้งหมด
                 </td>
                 {dayNums.map((d) => (
@@ -458,7 +538,9 @@ export default function TruckRentalPanel({
                   return (
                     <tr key={log.id} className="border-b border-border">
                       <td className="px-3 py-2 tabular-nums text-muted">{idx + 1}</td>
-                      <td className="px-3 py-2 whitespace-nowrap">{log.workDate}</td>
+                      <td className="px-3 py-2 whitespace-nowrap tabular-nums">
+                        {formatThaiShortDate(log.workDate)}
+                      </td>
                       <td className="px-3 py-2 font-medium text-ink">{log.assetNameSnapshot}</td>
                       <td className="px-3 py-2 text-muted">{tripMeta?.truckType || 'รถหกล้อ'}</td>
                       <td className="px-3 py-2">{tripMeta?.driver || '—'}</td>
@@ -470,18 +552,28 @@ export default function TruckRentalPanel({
                         {tripMeta?.advance ? formatMoney(tripMeta.advance) : '0'}
                       </td>
                       <td className="px-3 py-2 text-right tabular-nums font-semibold">{formatMoney(net)}</td>
-                      <td className="px-3 py-2 text-right">
-                        <button
-                          type="button"
-                          className="text-xs text-destructive hover:underline"
-                          disabled={busy}
-                          onClick={() => {
-                            if (!window.confirm('ลบรายการเที่ยววิ่งนี้?')) return;
-                            void onDeleteLog(log.id);
-                          }}
-                        >
-                          ลบ
-                        </button>
+                      <td className="px-3 py-2 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center justify-end gap-3">
+                          <button
+                            type="button"
+                            className="min-h-8 text-xs font-medium text-accent hover:underline disabled:opacity-50"
+                            disabled={busy}
+                            onClick={() => openEditTrip(log)}
+                          >
+                            แก้ไข
+                          </button>
+                          <button
+                            type="button"
+                            className="min-h-8 text-xs text-destructive hover:underline disabled:opacity-50"
+                            disabled={busy}
+                            onClick={() => {
+                              if (!window.confirm('ลบรายการเที่ยววิ่งนี้?')) return;
+                              void onDeleteLog(log.id);
+                            }}
+                          >
+                            ลบ
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -503,14 +595,18 @@ export default function TruckRentalPanel({
         </div>
       </div>
 
-      {/* Add Trip Modal */}
+      {/* Add / Edit Trip Modal */}
       <Modal
         open={tripOpen}
-        title="เพิ่มรายการค่าจ้างรถบรรทุก (รายเที่ยว)"
-        onClose={() => setTripOpen(false)}
+        title={
+          editingTrip
+            ? 'แก้ไขรายการค่าจ้างรถบรรทุก (รายเที่ยว)'
+            : 'เพิ่มรายการค่าจ้างรถบรรทุก (รายเที่ยว)'
+        }
+        onClose={closeTripModal}
         footer={
           <>
-            <Button variant="secondary" onClick={() => setTripOpen(false)}>ยกเลิก</Button>
+            <Button variant="secondary" onClick={closeTripModal}>ยกเลิก</Button>
             <Button type="submit" form="truck-trip-form" disabled={busy}>บันทึก</Button>
           </>
         }
@@ -518,6 +614,11 @@ export default function TruckRentalPanel({
         <form id="truck-trip-form" className="space-y-4" onSubmit={(e) => void submitTrip(e)}>
           <Field id="tt-truck" label="ชื่อรถบรรทุก">
             <Select id="tt-truck" value={tripTruckId} onChange={(e) => setTripTruckId(e.target.value)} required>
+              {editingTrip && !trucks.some((t) => t.id === editingTrip.assetId) ? (
+                <option value={editingTrip.assetId}>
+                  {editingTrip.assetNameSnapshot} ({editingTripMeta?.truckType || 'รถหกล้อ'})
+                </option>
+              ) : null}
               {trucks.map((t) => (
                 <option key={t.id} value={t.id}>
                   {t.name} ({getTruckTypeLabel(t)})

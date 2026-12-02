@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { getPayrollSlip } from '../data/payroll';
+import { formatThaiShortDate } from '../lib/ledgerMonth';
 import type { FaPayrollSlip } from '../types';
 import { EMPLOYEE_TYPE_LABEL, formatMoney } from '../types';
 import Button from '../components/ui/Button';
@@ -62,7 +63,7 @@ export default function PayslipPage() {
         </div>
         <div>
           <dt className="text-muted">วันที่จ่าย</dt>
-          <dd>{slip.payDate}</dd>
+          <dd className="tabular-nums">{formatThaiShortDate(slip.payDate)}</dd>
         </div>
         <div>
           <dt className="text-muted">วันทำงาน</dt>
@@ -103,13 +104,13 @@ export default function PayslipPage() {
         </tbody>
       </table>
 
-      <div className="mt-16 grid grid-cols-2 gap-8 text-center text-sm text-muted print:mt-8 print:gap-4 print:text-xs">
+      <div className="mt-12 grid grid-cols-1 gap-6 text-center text-sm text-muted xs:grid-cols-2 xs:gap-4 sm:mt-16 sm:gap-8 print:mt-8 print:grid-cols-2 print:gap-4 print:text-xs">
         <div>
-          <div className="mx-auto mb-2 h-12 w-40 border-b border-border print:h-8 print:w-36" />
+          <div className="mx-auto mb-2 h-12 w-full max-w-[10rem] border-b border-border print:h-8 print:w-36" />
           ผู้รับเงิน
         </div>
         <div>
-          <div className="mx-auto mb-2 h-12 w-40 border-b border-border print:h-8 print:w-36" />
+          <div className="mx-auto mb-2 h-12 w-full max-w-[10rem] border-b border-border print:h-8 print:w-36" />
           ผู้จ่ายเงิน
         </div>
       </div>

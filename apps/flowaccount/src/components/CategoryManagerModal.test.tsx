@@ -283,7 +283,7 @@ describe('CategoryManagerModal', () => {
 
     const lists = screen.getAllByRole('list');
     expect(lists[0]).toHaveAccessibleName('หมวดหมู่รายรับ');
-    expect(lists[1]).toHaveAccessibleName('หมวดหมู่รายจ่าย');
+    expect(lists[1]).toHaveAccessibleName('หมวดหมู่รายจ่ายทั่วไป');
 
     const incomeText = Array.from(lists[0].querySelectorAll('li')).map((li) => li.textContent || '');
     expect(incomeText[0]).toContain('รายรับจากการขาย');

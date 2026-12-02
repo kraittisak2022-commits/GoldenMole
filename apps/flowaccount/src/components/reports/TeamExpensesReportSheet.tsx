@@ -1,5 +1,5 @@
 import { bahtText } from '../../lib/bahtText';
-import { formatMonthLabel } from '../../lib/ledgerMonth';
+import { formatMonthLabel, formatThaiShortDate } from '../../lib/ledgerMonth';
 import type { MonthlyReportData, MonthlyTeamExpenseItem } from '../../lib/monthlyReport';
 import { formatMoney, type LedgerPaidBy } from '../../types';
 import { ReportHeaderBlock, ReportSignatureBlock } from './ReportHeaderBlock';
@@ -57,7 +57,9 @@ function SingleTeamItemsTable({
               {items.map((item, idx) => (
                 <tr key={item.id} className="border-b border-border">
                   <td className="px-2 py-1.5 text-center tabular-nums text-muted">{idx + 1}</td>
-                  <td className="whitespace-nowrap px-2 py-1.5 tabular-nums">{item.date}</td>
+                  <td className="whitespace-nowrap px-2 py-1.5 tabular-nums">
+                    {formatThaiShortDate(item.date)}
+                  </td>
                   <td className="px-2 py-1.5 font-medium">{item.description}</td>
                   <td className="px-2 py-1.5 text-muted">{item.categoryName}</td>
                   <td className="px-2 py-1.5 text-right tabular-nums">
@@ -386,7 +388,7 @@ export default function TeamExpensesReportSheet({
                                   {idx + 1}
                                 </td>
                                 <td className="whitespace-nowrap px-2 py-1.5 tabular-nums">
-                                  {item.date}
+                                  {formatThaiShortDate(item.date)}
                                 </td>
                                 <td className="px-2 py-1.5 font-medium">{item.description}</td>
                                 <td className="px-2 py-1.5 text-right tabular-nums">

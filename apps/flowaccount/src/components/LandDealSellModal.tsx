@@ -198,7 +198,7 @@ export default function LandDealSellModal({
             placeholder="เช่น เงื่อนไขการชำระเงิน หรือรายละเอียดการโอนให้ผู้ซื้อ"
             value={saleNotes}
             onChange={(e) => setSaleNotes(e.target.value)}
-            className="w-full rounded-DEFAULT border border-border bg-surface px-3 py-2.5 text-sm text-ink placeholder:text-muted transition-colors duration-200 focus:border-accent"
+            className="w-full rounded-DEFAULT border border-border bg-surface px-3 py-2.5 text-base sm:text-sm text-ink placeholder:text-muted transition-colors duration-200 focus:border-accent"
           />
         </Field>
       </form>

@@ -87,6 +87,137 @@ describe('approveReimbursement', () => {
     expect(update).toHaveBeenCalled();
   });
 
+  it('posts to fa_ledger_entries immediately upon approval when payer is ก้อปปี้ or พี่กั้ง while keeping repaid_at null', async () => {
+    maybeSingle
+      .mockResolvedValueOnce({
+        data: {
+          id: 'led-reimb-reimb-copy-1',
+          date: '2026-11-03',
+          description: 'เหล็กแผ่นลาย 2 มม.',
+          category_id: 'cat-oct-general',
+          entry_type: 'expense',
+          quantity: 1,
+          amount: 2257,
+          source: 'reimbursement',
+          source_id: 'reimb-copy-1',
+        },
+        error: null,
+      })
+      .mockResolvedValueOnce({
+        data: {
+          id: 'reimb-copy-1',
+          date: '2026-11-03',
+          payer_name: 'ก้อปปี้',
+          description: 'เหล็กแผ่นลาย 2 มม.',
+          quantity: 1,
+          amount: 2257,
+          status: 'approved',
+          approved_category_id: 'cat-oct-general',
+          ledger_entry_id: 'led-reimb-reimb-copy-1',
+          approved_by: 'boss',
+          approved_at: '2026-12-02T05:00:00.000Z',
+          repaid_at: null,
+          repayment_proof_url: null,
+        },
+        error: null,
+      });
+
+    const { approveReimbursement } = await import('./reimbursements');
+    const result = await approveReimbursement({
+      reimbursement: {
+        id: 'reimb-copy-1',
+        date: '2026-11-03',
+        payerName: 'ก้อปปี้',
+        description: 'เหล็กแผ่นลาย 2 มม.',
+        quantity: 1,
+        amount: 2257,
+        status: 'pending',
+      },
+      categoryId: 'cat-oct-general',
+      approvedBy: 'boss',
+    });
+
+    expect(upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'led-reimb-reimb-copy-1',
+        category_id: 'cat-oct-general',
+        amount: 2257,
+        source: 'reimbursement',
+        source_id: 'reimb-copy-1',
+      }),
+    );
+    expect(result.ledgerEntryId).toBe('led-reimb-reimb-copy-1');
+    expect(result.repaidAt).toBeNull();
+  });
+
+  it('syncAccruedPayerReimbursements backfills unlinked pending/approved rows for ก้อปปี้ and พี่กั้ง only', async () => {
+    maybeSingle
+      .mockResolvedValueOnce({
+        data: {
+          id: 'led-reimb-reimb-tw-1',
+          date: '2026-11-03',
+          description: 'แป๊บโปร่ง',
+          category_id: 'cat-reimburse',
+          entry_type: 'expense',
+          quantity: 1,
+          amount: 2985,
+          source: 'reimbursement',
+          source_id: 'reimb-tw-1',
+        },
+        error: null,
+      })
+      .mockResolvedValueOnce({
+        data: {
+          id: 'reimb-tw-1',
+          date: '2026-11-03',
+          payer_name: 'ก้อปปี้',
+          description: 'แป๊บโปร่ง',
+          quantity: 1,
+          amount: 2985,
+          status: 'pending',
+          approved_category_id: null,
+          ledger_entry_id: 'led-reimb-reimb-tw-1',
+        },
+        error: null,
+      });
+
+    const { syncAccruedPayerReimbursements } = await import('./reimbursements');
+    const res = await syncAccruedPayerReimbursements({
+      categories: [
+        { id: 'cat-reimburse', name: 'สำรองจ่าย', kind: 'expense', archived: false, sortOrder: 10 },
+      ],
+      reimbursements: [
+        {
+          id: 'reimb-tw-1',
+          date: '2026-11-03',
+          payerName: 'ก้อปปี้',
+          description: 'แป๊บโปร่ง',
+          quantity: 1,
+          amount: 2985,
+          status: 'pending',
+          approvedCategoryId: null,
+          ledgerEntryId: null,
+        },
+        {
+          id: 'reimb-other-1',
+          date: '2026-12-02',
+          payerName: 'ตาเปลี่ยน',
+          description: 'น้ำดื่ม',
+          quantity: 1,
+          amount: 150,
+          status: 'approved',
+          approvedCategoryId: 'cat-oct-general',
+          ledgerEntryId: null,
+        },
+      ],
+    });
+
+    expect(res.syncedCount).toBe(1);
+    expect(res.createdLedgerEntries).toHaveLength(1);
+    expect(res.createdLedgerEntries[0].id).toBe('led-reimb-reimb-tw-1');
+    expect(upsert).toHaveBeenCalledTimes(1);
+  });
+
   it('rejects already-approved items', async () => {
     const { approveReimbursement } = await import('./reimbursements');
     await expect(
@@ -171,6 +302,7 @@ describe('attachRepaymentProof', () => {
     expect(upsert).toHaveBeenCalled();
     const ledgerPayload = upsert.mock.calls[0][0];
     expect(ledgerPayload.date).toBe('2026-07-24');
+    expect(ledgerPayload.description).toBe('ของใช้ทั่วไป');
     expect(ledgerPayload.source).toBe('reimbursement');
     expect(result.ledgerEntryId).toBe('led-new');
     expect(result.repaymentProofUrl).toBe('https://example.com/slip.jpg');
@@ -692,5 +824,52 @@ describe('approveReimbursementsBatch and updateReimbursementCategory', () => {
     expect(from).toHaveBeenCalledWith('fa_ledger_entries');
     expect(update).toHaveBeenCalledWith({ approved_category_id: 'cat-food' });
     expect(update).toHaveBeenCalledWith({ category_id: 'cat-food' });
+  });
+
+  it('marks bank transfer repayment without requiring a slip file', async () => {
+    maybeSingle
+      .mockResolvedValueOnce({
+        data: {
+          id: 'reimb-tr-1',
+          date: '2026-12-01',
+          payer_name: 'พี่เก๋',
+          description: 'ซื้อของ',
+          quantity: 1,
+          amount: 1200,
+          status: 'approved',
+          approved_category_id: 'cat-oct-general',
+          ledger_entry_id: 'led-tr-1',
+        },
+        error: null,
+      })
+      .mockResolvedValueOnce({
+        data: {
+          id: 'reimb-tr-1',
+          date: '2026-12-01',
+          payer_name: 'พี่เก๋',
+          description: 'ซื้อของ',
+          quantity: 1,
+          amount: 1200,
+          status: 'approved',
+          approved_category_id: 'cat-oct-general',
+          ledger_entry_id: 'led-tr-1',
+          repayment_proof_url: 'transfer',
+          repaid_at: '2026-12-02T03:00:00.000Z',
+        },
+        error: null,
+      });
+
+    const {
+      markReimbursementRepaid,
+      TRANSFER_REPAYMENT_MARKER,
+      isTransferWithoutSlipRepayment,
+      isCashRepayment,
+    } = await import('./reimbursements');
+    const result = await markReimbursementRepaid({ id: 'reimb-tr-1', method: 'transfer' });
+
+    expect(result.repaymentProofUrl).toBe(TRANSFER_REPAYMENT_MARKER);
+    expect(isTransferWithoutSlipRepayment(result)).toBe(true);
+    expect(isCashRepayment(result)).toBe(false);
+    expect(upsert).not.toHaveBeenCalled();
   });
 });

@@ -25,6 +25,7 @@ import {
 } from './fleetMeta';
 import { isFuelEntry, parseFuelMeta } from './fuelMeta';
 import { sumPaidByTotals } from './ledgerPaidBy';
+import { formatLedgerEntryDescription } from './ledgerPayer';
 import { buildMonthlyOverview, type GeneralCategoryRow, type MonthlyOverview } from './overviewCalc';
 import { buildPayrollLedgerEntries, mergeLedgerWithPayroll } from './payrollLedger';
 import {
@@ -565,7 +566,7 @@ export function buildMonthlyReportData(input: MonthlyReportInput): MonthlyReport
       return {
         id: entry.id,
         date: entry.date,
-        description: entry.description,
+        description: formatLedgerEntryDescription(entry),
         vendor: meta.vendor,
         fuelType: meta.fuelType,
         liters: meta.liters,
@@ -589,7 +590,7 @@ export function buildMonthlyReportData(input: MonthlyReportInput): MonthlyReport
     .map((e) => ({
       id: e.id,
       date: e.date,
-      description: e.description,
+      description: formatLedgerEntryDescription(e),
       categoryId: e.categoryId,
       categoryName: catNameById.get(e.categoryId) || e.categoryId,
       source: e.source,
@@ -630,7 +631,7 @@ export function buildMonthlyReportData(input: MonthlyReportInput): MonthlyReport
     return {
       id: e.id,
       date: e.date,
-      description: e.description,
+      description: formatLedgerEntryDescription(e),
       categoryId: e.categoryId,
       categoryName: catNameById.get(e.categoryId) || e.categoryId,
       source: e.source,

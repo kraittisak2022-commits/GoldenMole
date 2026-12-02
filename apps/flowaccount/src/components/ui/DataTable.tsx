@@ -21,12 +21,12 @@ export default function DataTable<T>({
   emptyText = 'ไม่มีข้อมูล',
 }: DataTableProps<T>) {
   return (
-    <div className="overflow-x-auto rounded-DEFAULT border border-border bg-surface">
-      <table className="min-w-full text-left text-sm">
+    <div className="overflow-x-auto [-webkit-overflow-scrolling:touch] rounded-DEFAULT border border-border bg-surface">
+      <table className="min-w-full text-left text-xs sm:text-sm">
         <thead className="border-b border-border bg-slate-50/80 text-xs font-medium uppercase tracking-wide text-muted">
           <tr>
             {columns.map((c) => (
-              <th key={c.key} className={`px-4 py-3 ${c.className || 'whitespace-nowrap'}`}>
+              <th key={c.key} className={`px-3 py-2.5 sm:px-4 sm:py-3 ${c.className || 'whitespace-nowrap'}`}>
                 {c.header}
               </th>
             ))}
@@ -35,7 +35,7 @@ export default function DataTable<T>({
         <tbody>
           {rows.length === 0 ? (
             <tr>
-              <td colSpan={columns.length} className="px-4 py-8 text-center text-muted">
+              <td colSpan={columns.length} className="px-3 py-8 sm:px-4 text-center text-muted">
                 {emptyText}
               </td>
             </tr>
@@ -43,7 +43,7 @@ export default function DataTable<T>({
             rows.map((row) => (
               <tr key={rowKey(row)} className="border-b border-border last:border-0 hover:bg-slate-50/60">
                 {columns.map((c) => (
-                  <td key={c.key} className={`px-4 py-3 align-middle ${c.className || ''}`}>
+                  <td key={c.key} className={`px-3 py-2.5 sm:px-4 sm:py-3 align-middle ${c.className || ''}`}>
                     {c.render(row)}
                   </td>
                 ))}

@@ -1,14 +1,18 @@
 import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { History } from 'lucide-react';
 import { calcPayrollTotal } from '../calc/payroll';
+import { recordAuditLog } from '../data/auditLogs';
 import { listCategories } from '../data/categories';
 import { listEmployees } from '../data/employees';
 import { createPayrollSlip, listPayrollSlips } from '../data/payroll';
-import { isMonthKey } from '../lib/ledgerMonth';
+import { diffFields } from '../lib/auditLog';
+import { formatThaiShortDate, isMonthKey } from '../lib/ledgerMonth';
 import { sortEmployeesDriversLast, type PayHalf } from '../lib/workSchedule';
 import type { FaCategory, FaEmployee, FaPayrollSlip } from '../types';
 import { EMPLOYEE_TYPE_LABEL, formatMoney } from '../types';
 import { useAuth } from '../auth/AuthProvider';
+import AuditLogModal from '../components/AuditLogModal';
 import LivePayslipPanel, { type SlipMode } from '../components/LivePayslipPanel';
 import SalaryAdvancesPanel from '../components/SalaryAdvancesPanel';
 import WorkSchedulePanel from '../components/WorkSchedulePanel';
@@ -44,6 +48,7 @@ export default function PayrollPage() {
   const [categories, setCategories] = useState<FaCategory[]>([]);
   const [error, setError] = useState('');
   const [open, setOpen] = useState(false);
+  const [auditOpen, setAuditOpen] = useState(false);
 
   const [employeeId, setEmployeeId] = useState('');
   const [payDate, setPayDate] = useState(today());
@@ -104,6 +109,19 @@ export default function PayrollPage() {
         salaryCategoryId,
         createdBy: user?.username,
       });
+      void recordAuditLog({
+        module: 'payroll',
+        operation: 'create',
+        entityLabel: `สลิปเงินเดือนแยก ${employee.name} (${payDate})`,
+        entityId: slip.id,
+        actor: user,
+        changes: diffFields([
+          { label: 'วันทำงาน', before: null, after: Number(workDays) || 0 },
+          { label: 'ค่า OT (บาท)', before: null, after: Number(otAmount) || 0 },
+          { label: 'เงินพิเศษ (บาท)', before: null, after: Number(specialAmount) || 0 },
+          { label: 'รวมสุทธิ (บาท)', before: null, after: slip.total },
+        ]),
+      });
       setOpen(false);
       await reload();
       window.open(`/payroll/${slip.id}/payslip`, '_blank');
@@ -113,7 +131,12 @@ export default function PayrollPage() {
   };
 
   const columns: Column<FaPayrollSlip>[] = [
-    { key: 'date', header: 'วันที่จ่าย', render: (r) => r.payDate },
+    {
+      key: 'date',
+      header: 'วันที่จ่าย',
+      className: 'whitespace-nowrap tabular-nums',
+      render: (r) => formatThaiShortDate(r.payDate),
+    },
     { key: 'name', header: 'พนักงาน', render: (r) => r.employeeName },
     {
       key: 'type',
@@ -152,11 +175,17 @@ export default function PayrollPage() {
             ตารางคนงานรายวัน (งวด 1–15 / 16–สิ้นเดือน) · พนักงานประจำรายเดือน · รายการเบิกล่วงหน้า · และสลิปพร้อมพิมพ์
           </p>
         </div>
-        {mainTab === 'slips' ? (
-          <Button variant="secondary" onClick={() => setOpen(true)}>
-            สร้างสลิปบันทึกแยก
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="secondary" onClick={() => setAuditOpen(true)}>
+            <History size={16} aria-hidden />
+            ประวัติการแก้ไข
           </Button>
-        ) : null}
+          {mainTab === 'slips' ? (
+            <Button variant="secondary" onClick={() => setOpen(true)}>
+              สร้างสลิปบันทึกแยก
+            </Button>
+          ) : null}
+        </div>
       </div>
 
       <div className="flex flex-wrap gap-2 border-b border-border pb-2 print:hidden" role="tablist" aria-label="เงินเดือน">
@@ -295,6 +324,12 @@ export default function PayrollPage() {
           </p>
         </form>
       </Modal>
+
+      <AuditLogModal
+        open={auditOpen}
+        onClose={() => setAuditOpen(false)}
+        module="payroll"
+      />
     </div>
   );
 }

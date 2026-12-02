@@ -115,9 +115,9 @@ describe('SalaryAdvancesPanel', () => {
     // Month automatically switches to 2026-11 so the saved row is immediately visible
     await waitFor(() => {
       expect(screen.getByText('ลุงเลื่อน')).toBeInTheDocument();
-      expect(screen.getByText('2026-11-23')).toBeInTheDocument();
+      expect(screen.getByText('23/11/69')).toBeInTheDocument();
     });
-    expect(screen.getByRole('status')).toHaveTextContent(/ลุงเลื่อน/);
+    expect(screen.getByRole('status')).toHaveTextContent(/ลุงเลื่อน.*23\/11\/69/);
   });
 
   it('allows editing an existing advance date and moves the view to the updated month without duplicating', async () => {
@@ -149,9 +149,10 @@ describe('SalaryAdvancesPanel', () => {
     });
 
     await waitFor(() => {
-      expect(screen.getByText('2026-11-10')).toBeInTheDocument();
+      expect(screen.getByText('10/11/69')).toBeInTheDocument();
       expect(screen.getByText('พี่เยม')).toBeInTheDocument();
     });
+    expect(screen.getByRole('status')).toHaveTextContent(/พี่เยม.*10\/11\/69/);
     expect(advancesDb).toHaveLength(1);
   });
 });

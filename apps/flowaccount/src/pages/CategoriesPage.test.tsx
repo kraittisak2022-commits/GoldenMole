@@ -46,6 +46,14 @@ vi.mock('../data/monthHiddenCategories', () => ({
   restoreCategoryForMonth: (...args: unknown[]) => restoreCategoryForMonth(...args),
 }));
 
+vi.mock('../data/reimbursements', () => ({
+  syncAccruedPayerReimbursements: vi.fn().mockResolvedValue({
+    syncedCount: 0,
+    createdLedgerEntries: [],
+    updatedReimbursements: [],
+  }),
+}));
+
 describe('CategoriesPage category editing', () => {
   let categoriesDb: FaCategory[];
   const entriesDb: FaLedgerEntry[] = [
@@ -357,5 +365,40 @@ describe('CategoriesPage category editing', () => {
       '/ledger?category=cat-excavator-cost&month=2026-08',
     );
     expect(screen.getByText('39,200')).toBeInTheDocument();
+  });
+
+  it('separates project categories into กลุ่มโครงการ / พื้นที่ with dedicated project subtotal', async () => {
+    categoriesDb = [
+      { id: 'cat-fuel', name: 'น้ำมันรถ', kind: 'expense', archived: false, sortOrder: 10 },
+      { id: 'cat-tansa', name: 'โครงการต้นสา', kind: 'expense', archived: false, sortOrder: 260 },
+      { id: 'cat-mae-suk', name: 'แม่สุข', kind: 'expense', archived: false, sortOrder: 200 },
+    ];
+    listLedgerEntries.mockImplementation(async () => [
+      ...entriesDb,
+      {
+        id: 'led-proj-1',
+        date: '2026-08-12',
+        description: 'ค่าปรับพื้นที่ต้นสา',
+        categoryId: 'cat-tansa',
+        entryType: 'expense' as const,
+        quantity: 1,
+        amount: 15000,
+        source: 'manual' as const,
+      },
+    ]);
+
+    render(
+      <MemoryRouter>
+        <CategoriesPage />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/กลุ่มโครงการ \/ พื้นที่ \(2 หมวด\)/)).toBeInTheDocument();
+    });
+
+    expect(screen.getByText(/หมวดรายจ่ายทั่วไป \(1 หมวด\)/)).toBeInTheDocument();
+    expect(screen.getByText('รวมรายจ่ายโครงการ 15,000 บาท')).toBeInTheDocument();
+    expect(screen.getByText('รวมรายจ่ายทั่วไป 1,200 บาท')).toBeInTheDocument();
   });
 });

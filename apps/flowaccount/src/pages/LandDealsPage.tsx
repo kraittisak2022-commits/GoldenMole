@@ -4,6 +4,7 @@ import {
   ExternalLink,
   FolderOpen,
   HardDrive,
+  History,
   Landmark,
   LayoutGrid,
   MapPin,
@@ -14,6 +15,7 @@ import {
   Table2,
 } from 'lucide-react';
 import { useAuth } from '../auth/AuthProvider';
+import AuditLogModal from '../components/AuditLogModal';
 import GoogleDriveStatusModal from '../components/GoogleDriveStatusModal';
 import LandDealDetailModal from '../components/LandDealDetailModal';
 import LandDealFormModal from '../components/LandDealFormModal';
@@ -24,6 +26,8 @@ import Card from '../components/ui/Card';
 import DataTable, { Column } from '../components/ui/DataTable';
 import Input from '../components/ui/Input';
 import { listGoldenMoleLandItems } from '../data/goldenMoleLand';
+import { recordAuditLog } from '../data/auditLogs';
+import { formatThaiShortDate } from '../lib/ledgerMonth';
 import {
   getGoogleDriveStatus,
   type GoogleDriveConnectionStatus,
@@ -35,6 +39,7 @@ import {
   type SaveLandDealInput,
   updateLandDealStatus,
 } from '../data/landDeals';
+import { diffFields, diffLandDeal } from '../lib/auditLog';
 import {
   mergeFlowAccountAndGoldenMoleLandDeals,
   type GoldenMoleLandItem,
@@ -105,6 +110,7 @@ export default function LandDealsPage() {
   const [sellDeal, setSellDeal] = useState<FaLandDeal | null>(null);
   const [sellSaving, setSellSaving] = useState(false);
   const [detailDealId, setDetailDealId] = useState<string | null>(null);
+  const [auditOpen, setAuditOpen] = useState(false);
 
   const refreshDriveStatus = useCallback(async () => {
     const st = await getGoogleDriveStatus();
@@ -278,9 +284,17 @@ export default function LandDealsPage() {
         ...input,
         createdBy: editingDeal?.createdBy ?? user?.username ?? user?.displayName ?? null,
       });
+      const label = getDealDisplayTitle(saved);
+      void recordAuditLog({
+        module: 'land',
+        operation: editingDeal ? 'update' : 'create',
+        entityLabel: label,
+        entityId: saved.id,
+        actor: user,
+        changes: diffLandDeal(editingDeal, saved),
+      });
       setFormOpen(false);
       setEditingDeal(null);
-      const label = getDealDisplayTitle(saved);
       setMessage(
         input.id
           ? `บันทึกรายการ "${label}" แล้ว`
@@ -307,6 +321,13 @@ export default function LandDealsPage() {
           }),
         );
       }
+      void recordAuditLog({
+        module: 'land',
+        operation: 'create',
+        entityLabel: 'นำเข้าที่ดินจากเว็บหลัก GoldenMole',
+        actor: user,
+        summary: `บันทึกเข้าบัญชีรวม ${liveGmRows.length} รายการ`,
+      });
       setMessage(`บันทึกข้อมูลที่ดินจากเว็บหลักเข้าบัญชีแล้ว ${liveGmRows.length} รายการ`);
       await reload();
     } catch (err) {
@@ -332,6 +353,20 @@ export default function LandDealsPage() {
             )
           : await updateLandDealStatus(deal.id, nextStatus);
 
+      void recordAuditLog({
+        module: 'land',
+        operation: 'update',
+        entityLabel: getDealDisplayTitle(updated),
+        entityId: updated.id,
+        actor: user,
+        changes: [
+          {
+            field: 'สถานะ',
+            before: LAND_DEAL_STATUS_LABEL[deal.status],
+            after: LAND_DEAL_STATUS_LABEL[nextStatus],
+          },
+        ],
+      });
       setDetailDealId(updated.id);
       setMessage(
         `เปลี่ยนสถานะ "${getDealDisplayTitle(updated)}" เป็น ${LAND_DEAL_STATUS_LABEL[nextStatus]} แล้ว`,
@@ -350,6 +385,20 @@ export default function LandDealsPage() {
     setMessage('');
     try {
       const updated = await saveLandDeal(buildPersistPayload(deal, { projectZone: nextZone }));
+      void recordAuditLog({
+        module: 'land',
+        operation: 'update',
+        entityLabel: getDealDisplayTitle(updated),
+        entityId: updated.id,
+        actor: user,
+        changes: [
+          {
+            field: 'โครงการที่ดิน',
+            before: deal.projectZone || UNASSIGNED_PROJECT_ZONE_LABEL,
+            after: nextZone || UNASSIGNED_PROJECT_ZONE_LABEL,
+          },
+        ],
+      });
       setDetailDealId(updated.id);
       setMessage(
         nextZone
@@ -371,9 +420,24 @@ export default function LandDealsPage() {
     setStatusBusy(true);
     setError('');
     try {
+      const prevAttachments = deal.attachments || [];
       const updated = await saveLandDeal(
         buildPersistPayload(deal, { attachments: nextAttachments }),
       );
+      void recordAuditLog({
+        module: 'land',
+        operation: 'update',
+        entityLabel: getDealDisplayTitle(updated),
+        entityId: updated.id,
+        actor: user,
+        changes: [
+          {
+            field: 'เอกสารแนบ Google Drive',
+            before: `${prevAttachments.length} ไฟล์`,
+            after: `${nextAttachments.length} ไฟล์`,
+          },
+        ],
+      });
       setDetailDealId(updated.id);
       setMessage(`บันทึกเอกสารแนบของ "${getDealDisplayTitle(updated)}" แล้ว (${nextAttachments.length} ไฟล์)`);
       await reload();
@@ -390,6 +454,14 @@ export default function LandDealsPage() {
     setMessage('');
     try {
       const updated = await saveLandDeal(buildPersistPayload(deal, { sale }));
+      void recordAuditLog({
+        module: 'land',
+        operation: 'update',
+        entityLabel: getDealDisplayTitle(updated),
+        entityId: updated.id,
+        actor: user,
+        changes: diffLandDeal(deal, updated),
+      });
       setSellDeal(null);
       setMessage(
         `บันทึกการขาย "${getDealDisplayTitle(updated)}" ให้ ${sale.soldTo} ราคา ${formatMoney(sale.salePrice)} บาท แล้ว`,
@@ -408,6 +480,14 @@ export default function LandDealsPage() {
     setMessage('');
     try {
       const updated = await saveLandDeal(buildPersistPayload(deal, { sale: null }));
+      void recordAuditLog({
+        module: 'land',
+        operation: 'update',
+        entityLabel: getDealDisplayTitle(updated),
+        entityId: updated.id,
+        actor: user,
+        changes: diffLandDeal(deal, updated),
+      });
       setSellDeal(null);
       setMessage(`ยกเลิกข้อมูลการขายของ "${getDealDisplayTitle(updated)}" แล้ว`);
       await reload();
@@ -427,6 +507,17 @@ export default function LandDealsPage() {
     setMessage('');
     try {
       await deleteLandDeal(deal.id);
+      void recordAuditLog({
+        module: 'land',
+        operation: 'delete',
+        entityLabel: label,
+        entityId: deal.id,
+        actor: user,
+        changes: diffFields([
+          { label: 'เจ้าของเดิม', before: deal.previousOwner, after: null },
+          { label: 'ราคาซื้อ (บาท)', before: deal.purchasePrice, after: null },
+        ]),
+      });
       setDetailDealId((prev) => (prev === deal.id ? null : prev));
       setMessage(`ลบรายการ "${label}" แล้ว`);
       await reload();
@@ -549,7 +640,9 @@ export default function LandDealsPage() {
           <div>
             <p className="font-medium text-ink">{formatMoney(r.purchasePrice)}</p>
             {payBreakdown ? <p className="text-xs text-muted">{payBreakdown}</p> : null}
-            {r.paymentDate ? <p className="text-xs text-muted">ชำระ {r.paymentDate}</p> : null}
+            {r.paymentDate ? (
+              <p className="text-xs text-muted">ชำระ {formatThaiShortDate(r.paymentDate)}</p>
+            ) : null}
           </div>
         );
       },
@@ -659,7 +752,9 @@ export default function LandDealsPage() {
               </div>
             ) : null}
             {r.transferDate ? (
-              <p className="text-xs tabular-nums text-muted">นัดโอน {r.transferDate}</p>
+              <p className="text-xs tabular-nums text-muted">
+                นัดโอน {formatThaiShortDate(r.transferDate)}
+              </p>
             ) : null}
             {r.notes ? <p className="text-xs text-muted">{r.notes}</p> : null}
           </div>
@@ -739,17 +834,17 @@ export default function LandDealsPage() {
           <button
             type="button"
             onClick={() => setDriveModalOpen(true)}
-            className="inline-flex min-h-11 items-center gap-2 rounded-DEFAULT border border-border bg-surface px-3.5 py-2 text-xs font-medium text-ink transition-colors hover:bg-slate-50 cursor-pointer"
+            className="inline-flex min-h-11 max-w-full items-center gap-2 rounded-DEFAULT border border-border bg-surface px-3.5 py-2 text-xs font-medium text-ink transition-colors hover:bg-slate-50 cursor-pointer"
           >
             <span
               className={[
-                'h-2 w-2 rounded-full',
+                'h-2 w-2 shrink-0 rounded-full',
                 driveStatus?.connected ? 'bg-emerald-600' : 'bg-amber-500',
               ].join(' ')}
               aria-hidden
             />
-            <HardDrive size={15} aria-hidden className="text-muted" />
-            <span>
+            <HardDrive size={15} aria-hidden className="shrink-0 text-muted" />
+            <span className="truncate">
               {driveStatus?.connected
                 ? driveStatus.email
                   ? `Drive: ${driveStatus.email}`
@@ -758,6 +853,10 @@ export default function LandDealsPage() {
             </span>
           </button>
 
+          <Button variant="secondary" onClick={() => setAuditOpen(true)}>
+            <History size={15} aria-hidden />
+            ประวัติการแก้ไข
+          </Button>
           <Button
             variant="secondary"
             disabled={gmLoading}
@@ -1432,6 +1531,12 @@ export default function LandDealsPage() {
         isSuperAdmin={user?.role === 'SuperAdmin'}
         onClose={() => setDriveModalOpen(false)}
         onRefreshStatus={() => void refreshDriveStatus()}
+      />
+
+      <AuditLogModal
+        open={auditOpen}
+        onClose={() => setAuditOpen(false)}
+        module="land"
       />
     </div>
   );

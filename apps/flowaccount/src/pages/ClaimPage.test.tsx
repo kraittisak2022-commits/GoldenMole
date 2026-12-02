@@ -9,6 +9,7 @@ import { parseReceiptAttachments } from '../lib/reimbursementReceipts';
 import ClaimPage from './ClaimPage';
 
 const getPayerByToken = vi.fn();
+const listReimbursements = vi.fn();
 const saveReimbursementBatch = vi.fn();
 const checkClaimDriveReady = vi.fn();
 const uploadClaimReceiptToDrive = vi.fn();
@@ -18,6 +19,7 @@ vi.mock('../data/payers', () => ({
 }));
 
 vi.mock('../data/reimbursements', () => ({
+  listReimbursements: (...args: unknown[]) => listReimbursements(...args),
   saveReimbursementBatch: (...args: unknown[]) => saveReimbursementBatch(...args),
 }));
 
@@ -46,11 +48,13 @@ describe('ClaimPage mobile-first multi-photo Google Drive claim form', () => {
 
   beforeEach(() => {
     getPayerByToken.mockReset();
+    listReimbursements.mockReset();
     saveReimbursementBatch.mockReset();
     checkClaimDriveReady.mockReset();
     uploadClaimReceiptToDrive.mockReset();
 
     getPayerByToken.mockResolvedValue(payer);
+    listReimbursements.mockResolvedValue([]);
     checkClaimDriveReady.mockResolvedValue({
       ready: true,
       mode: 'server',
@@ -268,5 +272,136 @@ describe('ClaimPage mobile-first multi-photo Google Drive claim form', () => {
     expect(saveReimbursementBatch).not.toHaveBeenCalled();
     expect(uploadClaimReceiptToDrive).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'ลบไฟล์ item2-slip.jpg' })).toBeInTheDocument();
+  });
+
+  it('shows status button for previous rounds of only the current payer with money status and repayment slip link', async () => {
+    const user = userEvent.setup();
+    listReimbursements.mockResolvedValue([
+      {
+        id: 'reimb-r1-a',
+        date: '2026-12-01',
+        payerId: 'payer-1',
+        payerName: 'ก้อปปี้',
+        description: 'ค่าน้ำมันรถสิบล้อ',
+        quantity: 1,
+        amount: 1200,
+        status: 'approved',
+        approvedCategoryId: 'cat-fuel',
+        repaymentProofUrl: 'https://drive.google.com/slip-repay-1.jpg',
+        repaidAt: '2026-12-01T10:00:00.000Z',
+        createdAt: '2026-12-01T02:00:00.000Z',
+      },
+      {
+        id: 'reimb-r1-b',
+        date: '2026-12-01',
+        payerId: 'payer-1',
+        payerName: 'ก้อปปี้',
+        description: 'ค่าปะยาง',
+        quantity: 1,
+        amount: 300,
+        status: 'approved',
+        approvedCategoryId: 'cat-repair',
+        repaymentProofUrl: 'https://drive.google.com/slip-repay-1.jpg',
+        repaidAt: '2026-12-01T10:00:00.000Z',
+        createdAt: '2026-12-01T02:00:02.000Z',
+      },
+      {
+        id: 'reimb-r2-a',
+        date: '2026-12-02',
+        payerId: 'payer-1',
+        payerName: 'ก้อปปี้',
+        description: 'ค่าท่อ PVC',
+        quantity: 2,
+        amount: 450,
+        status: 'approved',
+        approvedCategoryId: 'cat-supplies',
+        createdAt: '2026-12-02T03:10:00.000Z',
+      },
+      {
+        id: 'reimb-other',
+        date: '2026-12-02',
+        payerId: 'payer-other',
+        payerName: 'พี่เก๋',
+        description: 'รายการคนอื่นห้ามเห็น',
+        quantity: 1,
+        amount: 9999,
+        status: 'pending',
+        createdAt: '2026-12-02T03:10:05.000Z',
+      },
+    ]);
+
+    renderClaim();
+    await waitFor(() => {
+      expect(listReimbursements).toHaveBeenCalledWith({ payerId: 'payer-1' });
+    });
+
+    const statusBtn = await screen.findByRole('button', { name: /สถานะรายการที่ส่งแล้ว/ });
+    expect(statusBtn).toHaveTextContent('2 รอบ');
+
+    await user.click(statusBtn);
+
+    expect(
+      await screen.findByRole('dialog', { name: /สถานะรายการสำรองจ่าย/ }),
+    ).toBeInTheDocument();
+
+    expect(screen.getByText(/รอบที่ 2/)).toBeInTheDocument();
+    expect(screen.getByText('ค่าท่อ PVC')).toBeInTheDocument();
+    expect(screen.getAllByText('อนุมัติแล้ว · รอโอนคืน').length).toBeGreaterThan(0);
+
+    // Expand Round 1 (already repaid) to inspect items and repayment slip
+    const round1Toggle = screen.getByRole('button', { name: /รอบที่ 1/ });
+    await user.click(round1Toggle);
+
+    expect(screen.getByText('ค่าน้ำมันรถสิบล้อ')).toBeInTheDocument();
+    expect(screen.getByText('ค่าปะยาง')).toBeInTheDocument();
+    const slipLinks = screen.getAllByRole('link', { name: /ดูสลิปโอนคืน/ });
+    expect(slipLinks[0]).toHaveAttribute('href', 'https://drive.google.com/slip-repay-1.jpg');
+
+    expect(screen.queryByText('รายการคนอื่นห้ามเห็น')).not.toBeInTheDocument();
+  });
+
+  it('refreshes round status after submitting a new batch and opens from the confirmation view', async () => {
+    const user = userEvent.setup();
+    let saved = false;
+    listReimbursements.mockImplementation(async () =>
+      saved
+        ? [
+            {
+              id: 'reimb-new-1',
+              date: '2026-12-02',
+              payerId: 'payer-1',
+              payerName: 'ก้อปปี้',
+              description: 'ค่าสายไฟสนาม',
+              quantity: 1,
+              amount: 800,
+              status: 'pending',
+              createdAt: '2026-12-02T03:30:00.000Z',
+            },
+          ]
+        : [],
+    );
+    saveReimbursementBatch.mockImplementation(async () => {
+      saved = true;
+      return [];
+    });
+
+    renderClaim();
+    await waitFor(() => {
+      expect(screen.getByText('ก้อปปี้')).toBeInTheDocument();
+    });
+
+    await user.type(screen.getByLabelText('รายการที่จ่าย'), 'ค่าสายไฟสนาม');
+    await user.type(screen.getByLabelText('ราคา (บาท)'), '800');
+    await user.click(screen.getByRole('button', { name: 'ส่งข้อมูล' }));
+
+    expect(await screen.findByText('ส่งข้อมูลเรียบร้อยแล้ว')).toBeInTheDocument();
+
+    const statusBtnAfterSubmit = await screen.findByRole('button', {
+      name: /สถานะรายการที่ส่งแล้ว/,
+    });
+    await user.click(statusBtnAfterSubmit);
+
+    expect(await screen.findByText('ค่าสายไฟสนาม')).toBeInTheDocument();
+    expect(screen.getAllByText('รอตรวจสอบ').length).toBeGreaterThan(0);
   });
 });

@@ -2,6 +2,7 @@ import {
   ChangeEvent,
   DragEvent,
   FormEvent,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -14,9 +15,9 @@ import {
   Camera,
   Check,
   CheckCircle2,
-  Cloud,
   CloudOff,
   FileText,
+  History,
   ImagePlus,
   Loader2,
   Plus,
@@ -31,7 +32,8 @@ import {
   type ClaimDriveReadyStatus,
 } from '../data/claimDriveUpload';
 import { getPayerByToken } from '../data/payers';
-import { saveReimbursementBatch } from '../data/reimbursements';
+import { listReimbursements, saveReimbursementBatch } from '../data/reimbursements';
+import { buildPayerClaimHistory } from '../lib/claimHistory';
 import {
   formatFileSize,
   inferAttachmentMimeType,
@@ -42,8 +44,9 @@ import {
   serializeReceiptAttachments,
   type ReimbursementReceipt,
 } from '../lib/reimbursementReceipts';
-import type { FaReimbPayer } from '../types';
+import type { FaReimbPayer, FaReimbursement } from '../types';
 import { formatMoney } from '../types';
+import ClaimHistoryModal from '../components/ClaimHistoryModal';
 import ReceiptGalleryModal from '../components/ReceiptGalleryModal';
 import MoneyInput from '../components/ui/MoneyInput';
 
@@ -299,12 +302,7 @@ function ItemReceiptPicker({
           <AlertCircle size={14} className="mt-0.5 shrink-0" aria-hidden />
           <span>{fileError}</span>
         </p>
-      ) : (
-        <p className="mt-2 flex items-center gap-1 text-[11px] text-muted">
-          <Cloud size={12} className="shrink-0 text-slate-400" aria-hidden />
-          <span>เก็บอัตโนมัติลง Google Drive · แนบได้หลายรูป (JPG, PNG, HEIC, PDF)</span>
-        </p>
-      )}
+      ) : null}
     </div>
   );
 }
@@ -325,6 +323,33 @@ export default function ClaimPage() {
     receipts: ReimbursementReceipt[];
     index: number;
   } | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyRows, setHistoryRows] = useState<FaReimbursement[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState('');
+
+  const loadHistory = useCallback(async (targetPayer: FaReimbPayer) => {
+    setHistoryLoading(true);
+    setHistoryError('');
+    try {
+      const rows = await listReimbursements({ payerId: targetPayer.id });
+      setHistoryRows(rows);
+    } catch (err) {
+      setHistoryError(
+        err instanceof Error ? err.message : 'โหลดประวัติรายการไม่สำเร็จ กรุณาลองใหม่',
+      );
+    } finally {
+      setHistoryLoading(false);
+    }
+  }, []);
+
+  const payerHistory = useMemo(
+    () =>
+      payer
+        ? buildPayerClaimHistory(historyRows, payer)
+        : { rounds: [], totalAmount: 0, repaidAmount: 0, waitingAmount: 0 },
+    [historyRows, payer],
+  );
 
   const objectUrlsRef = useRef<Set<string>>(new Set());
 
@@ -349,6 +374,7 @@ export default function ClaimPage() {
     void (async () => {
       setLoading(true);
       setError('');
+      setHistoryRows([]);
       try {
         const [p, drive] = await Promise.all([
           getPayerByToken(token),
@@ -357,7 +383,11 @@ export default function ClaimPage() {
         if (!active) return;
         setPayer(p);
         setDriveStatus(drive);
-        if (!p) setError('ลิงก์ไม่ถูกต้องหรือถูกปิดใช้งาน');
+        if (!p) {
+          setError('ลิงก์ไม่ถูกต้องหรือถูกปิดใช้งาน');
+        } else {
+          void loadHistory(p);
+        }
       } catch (err) {
         if (!active) return;
         setError(err instanceof Error ? err.message : 'โหลดข้อมูลไม่สำเร็จ');
@@ -368,7 +398,7 @@ export default function ClaimPage() {
     return () => {
       active = false;
     };
-  }, [token]);
+  }, [token, loadHistory]);
 
   // Prevent accidental navigation & keep mobile screen awake during Google Drive uploads (matches apps/photo)
   useEffect(() => {
@@ -616,6 +646,7 @@ export default function ClaimPage() {
         total: submittedTotal,
       });
       setItems([createEmptyItem()]);
+      void loadHistory(payer);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'บันทึกข้อมูลไม่สำเร็จ กรุณาลองใหม่อีกครั้ง');
     } finally {
@@ -624,10 +655,15 @@ export default function ClaimPage() {
     }
   };
 
+  const openHistoryModal = () => {
+    setHistoryOpen(true);
+    if (payer) void loadHistory(payer);
+  };
+
   return (
     <div className="min-h-screen bg-[#F6F7F9] text-ink">
-      <header className="sticky top-0 z-20 border-b border-slate-200/70 bg-white/90 backdrop-blur-md">
-        <div className="mx-auto flex max-w-lg items-center justify-between px-4 py-3">
+      <header className="sticky top-0 z-20 border-b border-slate-200/70 bg-white/90 pt-[env(safe-area-inset-top)] backdrop-blur-md">
+        <div className="mx-auto flex max-w-lg items-center justify-between px-4 py-2">
           <div className="flex items-center gap-2">
             <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-accent text-white">
               <Receipt size={15} aria-hidden />
@@ -636,7 +672,7 @@ export default function ClaimPage() {
           </div>
           <Link
             to="/login"
-            className="rounded-lg px-2 py-1 text-xs font-medium text-muted transition hover:bg-slate-100 hover:text-ink"
+            className="inline-flex min-h-11 items-center rounded-lg px-2.5 text-xs font-medium text-muted transition hover:bg-slate-100 hover:text-ink"
           >
             แอดมิน
           </Link>
@@ -708,14 +744,50 @@ export default function ClaimPage() {
               <Plus size={18} aria-hidden />
               ส่งรายการเพิ่ม
             </button>
+
+            <button
+              type="button"
+              onClick={openHistoryModal}
+              className="mt-2.5 inline-flex min-h-[46px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-2.5 text-sm font-medium text-ink transition hover:border-sky-300 hover:bg-sky-50/50 active:scale-[0.99]"
+            >
+              <History size={16} className="text-accent" aria-hidden />
+              <span>สถานะรายการที่ส่งแล้ว</span>
+              {payerHistory.rounds.length > 0 ? (
+                <span className="rounded-full bg-sky-100 px-2 py-0.5 text-xs font-semibold tabular-nums text-sky-900">
+                  {payerHistory.rounds.length} รอบ
+                </span>
+              ) : null}
+            </button>
           </section>
         ) : (
           <form id="claim-form" onSubmit={submit} className="space-y-4">
             <section className="space-y-2 px-0.5">
-              <div className="inline-flex items-center gap-1.5 rounded-full border border-sky-200/80 bg-sky-50 px-3 py-1 text-xs font-medium text-sky-900">
-                <User size={13} aria-hidden />
-                <span>ผู้สำรองจ่าย:</span>
-                <span className="font-semibold">{payer.name}</span>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="inline-flex items-center gap-1.5 rounded-full border border-sky-200/80 bg-sky-50 px-3 py-1 text-xs font-medium text-sky-900">
+                  <User size={13} aria-hidden />
+                  <span>ผู้สำรองจ่าย:</span>
+                  <span className="font-semibold">{payer.name}</span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={openHistoryModal}
+                  className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-full border border-slate-200/90 bg-white px-3 py-1.5 text-xs font-medium text-ink shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition hover:border-sky-300 hover:bg-sky-50/60 active:scale-[0.99]"
+                >
+                  <History size={14} className="text-accent" aria-hidden />
+                  <span>สถานะรายการที่ส่งแล้ว</span>
+                  {payerHistory.rounds.length > 0 ? (
+                    <span
+                      className={`rounded-full px-1.5 py-0.5 text-[11px] font-semibold tabular-nums ${
+                        payerHistory.waitingAmount > 0
+                          ? 'bg-amber-100 text-amber-900'
+                          : 'bg-emerald-100 text-emerald-800'
+                      }`}
+                    >
+                      {payerHistory.rounds.length} รอบ
+                    </span>
+                  ) : null}
+                </button>
               </div>
               <h1 className="text-2xl font-semibold tracking-tight text-ink">
                 แจ้งรายการสำรองจ่าย
@@ -913,6 +985,22 @@ export default function ClaimPage() {
             </button>
           </div>
         </div>
+      ) : null}
+
+      {payer ? (
+        <ClaimHistoryModal
+          open={historyOpen}
+          payerName={payer.name}
+          history={payerHistory}
+          loading={historyLoading}
+          error={historyError}
+          receiptModalOpen={previewState !== null}
+          onRefresh={() => void loadHistory(payer)}
+          onClose={() => setHistoryOpen(false)}
+          onOpenReceipts={(title, receipts) =>
+            setPreviewState({ title, receipts, index: 0 })
+          }
+        />
       ) : null}
 
       <ReceiptGalleryModal

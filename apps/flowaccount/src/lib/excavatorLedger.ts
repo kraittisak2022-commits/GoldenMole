@@ -9,9 +9,9 @@ import type {
 } from '../types';
 import { formatMoney } from '../types';
 import { buildExcavatorMonthlySummary, collectOverviewExcavators } from './excavatorSummary';
-import { getFleetLogMonth, parseFleetLogMeta } from './fleetMeta';
+import { getFleetLogHalf, getFleetLogMonth, parseFleetLogMeta } from './fleetMeta';
 import { isMonthKey } from './ledgerMonth';
-import { dateForDay, daysInMonth } from './workSchedule';
+import { dateForDay, daysInMonth, type PayHalf } from './workSchedule';
 
 export const EXCAVATOR_COST_CATEGORY_ID = 'cat-excavator-cost';
 export const EXCAVATOR_COST_CATEGORY_NAME = 'ต้นทุนรถขุด';
@@ -58,6 +58,7 @@ export function collectExcavatorMonthKeys(fleetLogs: FaFleetLog[]): string[] {
 export interface ExcavatorLedgerTarget {
   monthKey: string;
   assetId: string;
+  half?: PayHalf;
 }
 
 export function parseExcavatorLedgerSourceId(
@@ -69,19 +70,31 @@ export function parseExcavatorLedgerSourceId(
   const sepIdx = rest.indexOf(':');
   if (sepIdx <= 0) return null;
   const monthKey = rest.slice(0, sepIdx);
-  const assetId = rest.slice(sepIdx + 1).trim();
-  if (!isMonthKey(monthKey) || !assetId) return null;
-  return { monthKey, assetId };
+  const tail = rest.slice(sepIdx + 1).trim();
+  if (!isMonthKey(monthKey) || !tail) return null;
+
+  const secondSepIdx = tail.indexOf(':');
+  if (secondSepIdx > 0) {
+    const maybeHalf = tail.slice(0, secondSepIdx);
+    const assetId = tail.slice(secondSepIdx + 1).trim();
+    if ((maybeHalf === '1-15' || maybeHalf === '16-end') && assetId) {
+      return { monthKey, half: maybeHalf, assetId };
+    }
+  }
+
+  return { monthKey, assetId: tail };
 }
 
 export function resolveExcavatorMachinePaidBy(
   fleetLogs: FaFleetLog[],
   monthKey: string,
   assetId: string,
+  half?: PayHalf,
 ): LedgerPaidBy | null {
   const assigned = new Set<LedgerPaidBy>();
   for (const log of fleetLogs) {
     if (log.assetId !== assetId || getFleetLogMonth(log) !== monthKey) continue;
+    if (half && getFleetLogHalf(log) !== half) continue;
     const meta = parseFleetLogMeta(log.driverName);
     if (meta.kind !== 'excavator_daily') continue;
     if (meta.paidBy) assigned.add(meta.paidBy);
@@ -133,14 +146,61 @@ export function buildExcavatorLedgerEntries(input: {
 
     for (const machine of summary.machines) {
       if (machine.overviewTotal <= 0) continue;
-      const costParts: string[] = [];
-      if (machine.rentalTotal > 0) costParts.push(`ค่าเช่า ${formatMoney(machine.rentalTotal)}`);
-      if (machine.driverTotal > 0) costParts.push(`ค่าคนขับ ${formatMoney(machine.driverTotal)}`);
-      if (machine.driverOtAmount > 0) costParts.push(`OT ${formatMoney(machine.driverOtAmount)}`);
       const driverPart =
         machine.driverName && machine.driverName !== '—' && machine.driverName !== '-'
           ? `คนขับ: ${machine.driverName}`
           : '';
+
+      if (machine.billingCycle === 'half_month') {
+        const periods = [
+          {
+            breakdown: machine.p1,
+            date: dateForDay(mKey, 15),
+            label: 'งวด 1–15',
+          },
+          {
+            breakdown: machine.p2,
+            date: endOfMonthDate,
+            label: `งวด 16–${lastDay}`,
+          },
+        ] as const;
+
+        for (const { breakdown, date, label } of periods) {
+          if (breakdown.combinedTotal <= 0) continue;
+          const costParts: string[] = [];
+          if (breakdown.rentalTotal > 0) costParts.push(`ค่าเช่า ${formatMoney(breakdown.rentalTotal)}`);
+          if (breakdown.driverTotal > 0) costParts.push(`ค่าคนขับ ${formatMoney(breakdown.driverTotal)}`);
+          if (breakdown.driverOtAmount > 0) costParts.push(`OT ${formatMoney(breakdown.driverOtAmount)}`);
+          const detailText = [costParts.join(' + '), driverPart].filter(Boolean).join(' · ');
+          const detailSuffix = detailText ? ` (${detailText})` : '';
+          const paidBy = resolveExcavatorMachinePaidBy(
+            monthExcLogs,
+            mKey,
+            machine.asset.id,
+            breakdown.half,
+          );
+
+          entries.push({
+            id: `${EXCAVATOR_LEDGER_ID_PREFIX}${mKey}-${breakdown.half}-${machine.asset.id}`,
+            date,
+            description: `ต้นทุนรถขุด ${machine.asset.name} (${label}) · ${formatMoney(breakdown.workedDays)} วัน${detailSuffix}`,
+            categoryId: excavatorCategoryId,
+            entryType: 'expense',
+            quantity: breakdown.workedDays > 0 ? breakdown.workedDays : 1,
+            amount: breakdown.combinedTotal,
+            paidBy,
+            source: 'fleet',
+            sourceId: `${EXCAVATOR_LEDGER_SOURCE_PREFIX}${mKey}:${breakdown.half}:${machine.asset.id}`,
+            createdBy: 'fleet',
+          });
+        }
+        continue;
+      }
+
+      const costParts: string[] = [];
+      if (machine.rentalTotal > 0) costParts.push(`ค่าเช่า ${formatMoney(machine.rentalTotal)}`);
+      if (machine.driverTotal > 0) costParts.push(`ค่าคนขับ ${formatMoney(machine.driverTotal)}`);
+      if (machine.driverOtAmount > 0) costParts.push(`OT ${formatMoney(machine.driverOtAmount)}`);
       const detailText = [costParts.join(' + '), driverPart].filter(Boolean).join(' · ');
       const detailSuffix = detailText ? ` (${detailText})` : '';
       const paidBy = resolveExcavatorMachinePaidBy(monthExcLogs, mKey, machine.asset.id);

@@ -43,19 +43,19 @@ interface SignatureProps {
 
 export function ReportSignatureBlock({ leftRole, middleRole, rightRole }: SignatureProps) {
   return (
-    <footer className="print-avoid-break mt-10 grid grid-cols-3 gap-6 border-t border-border pt-8 text-center text-xs text-muted">
+    <footer className="print-avoid-break mt-10 grid grid-cols-1 gap-6 border-t border-border pt-8 text-center text-xs text-muted sm:grid-cols-3 print:grid-cols-3">
       <div>
-        <div className="mx-auto mb-2 h-10 w-40 border-b border-slate-400" />
+        <div className="mx-auto mb-2 h-10 w-full max-w-[10rem] border-b border-slate-400" />
         <p className="font-medium text-ink">{leftRole}</p>
         <p className="mt-1">วันที่ ...... / ...... / ............</p>
       </div>
       <div>
-        <div className="mx-auto mb-2 h-10 w-40 border-b border-slate-400" />
+        <div className="mx-auto mb-2 h-10 w-full max-w-[10rem] border-b border-slate-400" />
         <p className="font-medium text-ink">{middleRole}</p>
         <p className="mt-1">วันที่ ...... / ...... / ............</p>
       </div>
       <div>
-        <div className="mx-auto mb-2 h-10 w-40 border-b border-slate-400" />
+        <div className="mx-auto mb-2 h-10 w-full max-w-[10rem] border-b border-slate-400" />
         <p className="font-medium text-ink">{rightRole}</p>
         <p className="mt-1">วันที่ ...... / ...... / ............</p>
       </div>

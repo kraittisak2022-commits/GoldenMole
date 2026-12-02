@@ -282,7 +282,7 @@ export default function MonthlyPayrollPanel({
           <thead>
             <tr className="bg-slate-100 text-xs text-ink">
               <th className="px-2 py-2.5 text-center font-medium">ลำดับ</th>
-              <th className="sticky left-0 z-10 bg-slate-100 px-3 py-2.5 font-medium">ชื่อ - สกุล</th>
+              <th className="md:sticky md:left-0 md:z-10 bg-slate-100 px-3 py-2.5 font-medium">ชื่อ - สกุล</th>
               <th className="px-2 py-2.5 font-medium">ตำแหน่ง</th>
               <th className="px-2 py-2.5 text-right font-medium">เงินเดือนพื้นฐาน</th>
               <th className="px-2 py-2.5 text-right font-medium">ค่าตำแหน่ง</th>
@@ -304,7 +304,7 @@ export default function MonthlyPayrollPanel({
               return (
                 <tr key={emp.id} className="border-t border-border hover:bg-slate-50/70">
                   <td className="px-2 py-2 text-center tabular-nums text-muted">{index}</td>
-                  <td className="sticky left-0 z-10 whitespace-nowrap bg-white px-3 py-2 font-medium text-ink">
+                  <td className="md:sticky md:left-0 md:z-10 whitespace-nowrap bg-white px-3 py-2 font-medium text-ink">
                     <div className="flex items-center gap-2">
                       <span>{emp.name}</span>
                       <button

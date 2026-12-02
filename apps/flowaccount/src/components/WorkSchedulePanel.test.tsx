@@ -16,6 +16,11 @@ const saveWorkPeriodSummary = vi.fn();
 const listSalaryAdvances = vi.fn();
 const syncGoldenMolePayrollMonth = vi.fn();
 const canSyncGoldenMolePayrollMonth = vi.fn((m: string) => m >= '2026-11');
+const recordAuditLog = vi.fn().mockResolvedValue(null);
+
+vi.mock('../data/auditLogs', () => ({
+  recordAuditLog: (...args: unknown[]) => recordAuditLog(...args),
+}));
 
 vi.mock('../data/goldenMolePayroll', () => ({
   syncGoldenMolePayrollMonth: (...args: unknown[]) => syncGoldenMolePayrollMonth(...args),
@@ -666,6 +671,64 @@ describe('WorkSchedulePanel separate night-guard table', () => {
         'transfer',
       );
       expect((screen.getByLabelText('ช่องทางรับเงิน นุ') as HTMLSelectElement).value).toBe('cash');
+    });
+  });
+
+  it('opens the printable payroll table of all workers and triggers window.print from WorkSchedulePanel', async () => {
+    const user = userEvent.setup();
+    const printSpy = vi.spyOn(window, 'print').mockImplementation(() => {});
+
+    render(<WorkSchedulePanel initialMonthKey="2026-10" onError={vi.fn()} />);
+
+    const printTableBtn = await screen.findByRole('button', { name: 'พิมพ์ตารางทั้งหมด' });
+    await user.click(printTableBtn);
+
+    await waitFor(() => {
+      expect(printSpy).toHaveBeenCalledTimes(1);
+    });
+
+    const table = screen.getByRole('table', { name: 'ตารางพิมพ์เงินเดือนและค่าแรงพนักงาน' });
+    expect(within(table).getByText('ลุงทองดี')).toBeInTheDocument();
+    expect(within(table).getByText('วิชัย ขยัน')).toBeInTheDocument();
+    expect(within(table).getByText('นุ')).toBeInTheDocument();
+
+    printSpy.mockRestore();
+  });
+
+  it('records audit log with exact before -> after diff when editing a worker day cell', async () => {
+    const user = userEvent.setup();
+    recordAuditLog.mockClear();
+    setWorkDayAmount.mockResolvedValueOnce({
+      id: 'w1',
+      workDate: '2026-10-01',
+      employeeId: 'e1',
+      workDays: 1,
+      amount: 0,
+      otAmount: 0,
+      notes: 'ลา',
+    });
+
+    render(<WorkSchedulePanel initialMonthKey="2026-10" onError={vi.fn()} />);
+
+    const cellInput = await screen.findByLabelText('ลุงทองดี วันที่ 1');
+    await user.clear(cellInput);
+    await user.type(cellInput, 'ลา{Enter}');
+
+    await waitFor(() => {
+      expect(recordAuditLog).toHaveBeenCalledWith(
+        expect.objectContaining({
+          module: 'payroll',
+          operation: 'update',
+          entityLabel: 'ลุงทองดี (วันที่ 2026-10-01)',
+          changes: [
+            {
+              field: 'ค่าแรง/สถานะรายวัน',
+              before: '500 บาท',
+              after: 'ลา',
+            },
+          ],
+        }),
+      );
     });
   });
 });

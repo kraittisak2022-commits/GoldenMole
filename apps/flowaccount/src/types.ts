@@ -277,6 +277,71 @@ export const PAYROLL_PAYMENT_METHOD_LABEL: Record<PayrollPaymentMethod, string> 
   transfer: 'เงินโอน',
 };
 
+export type AuditModule =
+  | 'payroll'
+  | 'ledger'
+  | 'projects'
+  | 'land'
+  | 'fleet'
+  | 'fuel'
+  | 'reimbursements'
+  | 'categories'
+  | 'masters';
+
+export type AuditOperation = 'create' | 'update' | 'delete';
+
+export const AUDIT_MODULE_LABEL: Record<AuditModule, string> = {
+  payroll: 'เงินเดือน',
+  ledger: 'รายรับ-รายจ่าย',
+  projects: 'โครงการ',
+  land: 'ซื้อขายที่ดิน',
+  fleet: 'ต้นทุนรถ',
+  fuel: 'ซื้อน้ำมัน',
+  reimbursements: 'เบิกสำรองจ่าย',
+  categories: 'หมวดหมู่',
+  masters: 'ข้อมูลหลัก',
+};
+
+export const AUDIT_MODULE_ORDER: AuditModule[] = [
+  'payroll',
+  'ledger',
+  'projects',
+  'land',
+  'fleet',
+  'fuel',
+  'reimbursements',
+  'categories',
+  'masters',
+];
+
+export const AUDIT_OPERATION_LABEL: Record<AuditOperation, string> = {
+  create: 'เพิ่มข้อมูล',
+  update: 'แก้ไขข้อมูล',
+  delete: 'ลบข้อมูล',
+};
+
+export interface FaAuditDiffItem {
+  field: string;
+  before: string;
+  after: string;
+}
+
+export interface FaAuditLog {
+  id: string;
+  createdAt: string;
+  timestampLabel: string;
+  adminId: string;
+  adminName: string;
+  actorUsername?: string;
+  actorRole?: string;
+  module: AuditModule;
+  operation: AuditOperation;
+  entityLabel: string;
+  entityId?: string;
+  summary?: string;
+  changes: FaAuditDiffItem[];
+}
+
 export function newId(prefix: string): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return `${prefix}-${crypto.randomUUID()}`;

@@ -1,11 +1,13 @@
 import { FormEvent, useMemo, useState } from 'react';
 import { ExternalLink, RefreshCw } from 'lucide-react';
+import { recordAuditLog } from '../data/auditLogs';
+import { diffFields } from '../lib/auditLog';
 import {
   GOLDENMOLE_FUEL_CATEGORY_LABEL,
   summarizeFuelSales,
   type FuelSaleItem,
 } from '../lib/goldenMoleFuel';
-import { formatMonthLabel } from '../lib/ledgerMonth';
+import { formatMonthLabel, formatThaiShortDate } from '../lib/ledgerMonth';
 import { formatMoney } from '../types';
 import Button from './ui/Button';
 import Card from './ui/Card';
@@ -100,11 +102,19 @@ export default function FuelSalesOutSection({
     setSaving(true);
     setSaveError('');
     try {
-      await onSaveOverride(
-        editing.record.id,
-        priceInput === '' ? null : Number(priceInput),
-        amountInput === '' ? null : Number(amountInput),
-      );
+      const nextPrice = priceInput === '' ? null : Number(priceInput);
+      const nextAmount = amountInput === '' ? null : Number(amountInput);
+      await onSaveOverride(editing.record.id, nextPrice, nextAmount);
+      void recordAuditLog({
+        module: 'fuel',
+        operation: 'update',
+        entityLabel: `ขายน้ำมันออก ${editing.record.subjectLabel} (${editing.record.date} · ${formatMoney(editing.record.liters)} ลิตร)`,
+        entityId: editing.record.id,
+        changes: diffFields([
+          { label: 'ราคา/ลิตร (บาท)', before: editing.pricePerLiter, after: nextPrice },
+          { label: 'ยอดเงิน (บาท)', before: editing.amount > 0 ? editing.amount : null, after: nextAmount },
+        ]),
+      });
       setEditing(null);
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : 'บันทึกราคาไม่สำเร็จ');
@@ -119,6 +129,19 @@ export default function FuelSalesOutSection({
     setSaveError('');
     try {
       await onResetOverride(editing.record.id);
+      void recordAuditLog({
+        module: 'fuel',
+        operation: 'update',
+        entityLabel: `ขายน้ำมันออก ${editing.record.subjectLabel} (${editing.record.date})`,
+        entityId: editing.record.id,
+        changes: [
+          {
+            field: 'การคำนวณราคา',
+            before: editing.pricePerLiter != null ? `กำหนดเอง (${formatMoney(editing.pricePerLiter)} บาท/ลิตร)` : 'กำหนดเอง',
+            after: 'คืนค่าอัตโนมัติตามบิลซื้อล่าสุด',
+          },
+        ],
+      });
       setEditing(null);
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : 'คืนค่าอัตโนมัติไม่สำเร็จ');
@@ -148,7 +171,7 @@ export default function FuelSalesOutSection({
       className: 'whitespace-nowrap tabular-nums',
       render: (s) => (
         <div>
-          <span className="text-ink">{s.record.date}</span>
+          <span className="text-ink">{formatThaiShortDate(s.record.date)}</span>
           {s.record.time ? <span className="ml-1.5 text-xs text-muted">{s.record.time}</span> : null}
         </div>
       ),
@@ -199,7 +222,7 @@ export default function FuelSalesOutSection({
           {s.priceSource === 'manual' ? (
             <p className="text-[11px] text-accent">กำหนดเอง</p>
           ) : s.priceSource === 'auto' && s.referenceDate ? (
-            <p className="text-[11px] text-muted">อิงบิล {s.referenceDate}</p>
+            <p className="text-[11px] text-muted">อิงบิล {formatThaiShortDate(s.referenceDate)}</p>
           ) : null}
         </div>
       ),
@@ -378,13 +401,13 @@ export default function FuelSalesOutSection({
           <form id="fuel-sale-price-form" className="space-y-4" onSubmit={handleSubmit}>
             <div className="rounded-DEFAULT border border-border bg-slate-50 px-3.5 py-2.5 text-sm">
               <p className="font-medium text-ink">
-                {editing.record.subjectLabel} · {editing.record.date}
+                {editing.record.subjectLabel} · {formatThaiShortDate(editing.record.date)}
                 {editing.record.time ? ` ${editing.record.time}` : ''}
               </p>
               <p className="mt-1 text-xs text-muted tabular-nums">
                 ปริมาณ {formatMoney(editing.record.liters)} ลิตร ({editing.record.fuelTypeLabel})
                 {editing.autoPricePerLiter != null
-                  ? ` · ราคาซื้อล่าสุดอ้างอิง ${formatMoney(editing.autoPricePerLiter)} บาท/ลิตร${editing.autoReferenceDate ? ` (บิล ${editing.autoReferenceDate})` : ''}`
+                  ? ` · ราคาซื้อล่าสุดอ้างอิง ${formatMoney(editing.autoPricePerLiter)} บาท/ลิตร${editing.autoReferenceDate ? ` (บิล ${formatThaiShortDate(editing.autoReferenceDate)})` : ''}`
                   : ' · ยังไม่มีบิลซื้ออ้างอิงก่อนหน้า'}
               </p>
             </div>

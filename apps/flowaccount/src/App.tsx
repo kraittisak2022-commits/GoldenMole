@@ -2,6 +2,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from './auth/AuthProvider';
 import { RequireAuth } from './auth/RequireAuth';
 import AppShell from './components/AppShell';
+import AuditLogsPage from './pages/AuditLogsPage';
 import CategoriesPage from './pages/CategoriesPage';
 import ClaimPage from './pages/ClaimPage';
 import DashboardPage from './pages/DashboardPage';
@@ -14,6 +15,7 @@ import LoginPage from './pages/LoginPage';
 import MastersPage from './pages/MastersPage';
 import PayrollPage from './pages/PayrollPage';
 import PayslipPage from './pages/PayslipPage';
+import ProjectsPage from './pages/ProjectsPage';
 import ReimbursementsPage from './pages/ReimbursementsPage';
 import ReportsPage from './pages/ReportsPage';
 
@@ -34,6 +36,7 @@ export default function App() {
           >
             <Route index element={<DashboardPage />} />
             <Route path="ledger" element={<LedgerPage />} />
+            <Route path="projects" element={<ProjectsPage />} />
             <Route path="fuel" element={<FuelPage />} />
             <Route path="categories" element={<CategoriesPage />} />
             <Route path="reports" element={<ReportsPage />} />
@@ -44,6 +47,7 @@ export default function App() {
             <Route path="fleet/:id/statement" element={<FleetStatementPage />} />
             <Route path="land" element={<LandDealsPage />} />
             <Route path="masters" element={<MastersPage />} />
+            <Route path="audit-logs" element={<AuditLogsPage />} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

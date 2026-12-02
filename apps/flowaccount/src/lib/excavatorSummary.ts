@@ -5,8 +5,32 @@ import {
   parseDailyPeriodMeta,
   parseMonthlyPeriodMeta,
 } from './payrollMeta';
-import { dateForDay, daysInMonth, periodKey } from './workSchedule';
+import { dateForDay, daysInMonth, periodKey, type PayHalf } from './workSchedule';
 import type { FaEmployee, FaFleetAsset, FaFleetLog, FaWorkPeriodSummary } from '../types';
+
+export type ExcavatorBillingCycle = 'monthly' | 'half_month';
+
+export function getExcavatorBillingCycle(
+  asset: Pick<FaFleetAsset, 'id' | 'name'>,
+): ExcavatorBillingCycle {
+  if (asset.id === 'fleet-exc-sdlg') return 'half_month';
+  const name = (asset.name || '').toLowerCase();
+  if (name.includes('พ่อหลวงพูล') || name.includes('e6210h')) return 'half_month';
+  return 'monthly';
+}
+
+export interface ExcavatorPeriodBreakdown {
+  half: PayHalf;
+  workedDays: number;
+  /** Gross rental + driver wage before deducting driver wage (e.g. 4,700/day). */
+  grossTotal: number;
+  /** Net vehicle rental payable to owner (grossTotal - driverTotal, e.g. 4,000/day). */
+  rentalTotal: number;
+  driverTotal: number;
+  driverOtHours: number;
+  driverOtAmount: number;
+  combinedTotal: number;
+}
 
 export const DEFAULT_DRIVER_BY_ASSET: Record<string, { driver: string; driverRate: number }> = {
   'fleet-exc-golden': { driver: 'ลุงสมจิตร', driverRate: 700 },
@@ -35,10 +59,13 @@ export interface DriverMonthlyOt {
 
 export interface ExcavatorMachineSummary {
   asset: FaFleetAsset;
+  billingCycle: ExcavatorBillingCycle;
   driverName: string;
   driverRate: number;
   matchedEmployeeId: string | null;
   workedDays: number;
+  /** Gross rental + driver wage before deducting driver wage (rentalTotal + driverTotal). */
+  grossTotal: number;
   rentalTotal: number;
   driverTotal: number;
   driverOtP1Hours: number;
@@ -47,6 +74,10 @@ export interface ExcavatorMachineSummary {
   driverOtP2Amount: number;
   driverOtHours: number;
   driverOtAmount: number;
+  /** Period 1 (days 1–15) breakdown */
+  p1: ExcavatorPeriodBreakdown;
+  /** Period 2 (days 16–end of month) breakdown */
+  p2: ExcavatorPeriodBreakdown;
   /** Machine rental + driver wage + driver OT (counted into Dashboard Overview fleet cost). */
   overviewTotal: number;
   /** Full machine rental + driver wage + driver OT. */
@@ -55,6 +86,7 @@ export interface ExcavatorMachineSummary {
 
 export interface ExcavatorMonthlyTotals {
   days: number;
+  gross: number;
   rental: number;
   driver: number;
   driverOtP1Hours: number;
@@ -219,20 +251,35 @@ export function buildExcavatorMonthlySummary(input: {
 
   const machines: ExcavatorMachineSummary[] = excavators.map((asset) => {
     const defaults = DEFAULT_DRIVER_BY_ASSET[asset.id] || { driver: '—', driverRate: 700 };
+    const billingCycle = getExcavatorBillingCycle(asset);
     let workedDays = 0;
     let rentalTotal = 0;
     let driverTotal = 0;
+    let p1WorkedDays = 0;
+    let p1RentalTotal = 0;
+    let p1DriverTotal = 0;
+    let p2WorkedDays = 0;
+    let p2RentalTotal = 0;
+    let p2DriverTotal = 0;
     let driverName = defaults.driver;
     let driverRate = defaults.driverRate;
 
     for (let d = 1; d <= numDays; d += 1) {
       const cell = grid.get(`${dateForDay(monthKey, d)}|${asset.id}`);
       if (!cell) continue;
-      if (cell.rental > 0) {
-        workedDays += cell.workDays > 0 ? cell.workDays : 1;
-      }
+      const dayWorked = cell.rental > 0 ? (cell.workDays > 0 ? cell.workDays : 1) : 0;
+      workedDays += dayWorked;
       rentalTotal += cell.rental;
       driverTotal += cell.driverWage;
+      if (d <= 15) {
+        p1WorkedDays += dayWorked;
+        p1RentalTotal += cell.rental;
+        p1DriverTotal += cell.driverWage;
+      } else {
+        p2WorkedDays += dayWorked;
+        p2RentalTotal += cell.rental;
+        p2DriverTotal += cell.driverWage;
+      }
       if (cell.driver) driverName = cell.driver;
       if (cell.driverWage > 0) driverRate = cell.driverWage;
     }
@@ -246,15 +293,45 @@ export function buildExcavatorMonthlySummary(input: {
 
     const roundedRental = round2(rentalTotal);
     const roundedDriver = round2(driverTotal);
-    const combinedTotal = round2(roundedRental + roundedDriver + ot.totalAmount);
+    const grossTotal = round2(roundedRental + roundedDriver);
+    const combinedTotal = round2(grossTotal + ot.totalAmount);
     const overviewTotal = combinedTotal;
+
+    const p1Rental = round2(p1RentalTotal);
+    const p1Driver = round2(p1DriverTotal);
+    const p1Gross = round2(p1Rental + p1Driver);
+    const p2Rental = round2(p2RentalTotal);
+    const p2Driver = round2(p2DriverTotal);
+    const p2Gross = round2(p2Rental + p2Driver);
+    const p1: ExcavatorPeriodBreakdown = {
+      half: '1-15',
+      workedDays: round2(p1WorkedDays),
+      grossTotal: p1Gross,
+      rentalTotal: p1Rental,
+      driverTotal: p1Driver,
+      driverOtHours: ot.p1Hours,
+      driverOtAmount: ot.p1Amount,
+      combinedTotal: round2(p1Gross + ot.p1Amount),
+    };
+    const p2: ExcavatorPeriodBreakdown = {
+      half: '16-end',
+      workedDays: round2(p2WorkedDays),
+      grossTotal: p2Gross,
+      rentalTotal: p2Rental,
+      driverTotal: p2Driver,
+      driverOtHours: ot.p2Hours,
+      driverOtAmount: ot.p2Amount,
+      combinedTotal: round2(p2Gross + ot.p2Amount),
+    };
 
     return {
       asset,
+      billingCycle,
       driverName,
       driverRate,
       matchedEmployeeId: matchedEmployee?.id ?? null,
       workedDays: round2(workedDays),
+      grossTotal,
       rentalTotal: roundedRental,
       driverTotal: roundedDriver,
       driverOtP1Hours: ot.p1Hours,
@@ -263,6 +340,8 @@ export function buildExcavatorMonthlySummary(input: {
       driverOtP2Amount: ot.p2Amount,
       driverOtHours: ot.totalHours,
       driverOtAmount: ot.totalAmount,
+      p1,
+      p2,
       overviewTotal,
       combinedTotal,
     };
@@ -271,6 +350,7 @@ export function buildExcavatorMonthlySummary(input: {
   const totals = machines.reduce<ExcavatorMonthlyTotals>(
     (acc, m) => ({
       days: round2(acc.days + m.workedDays),
+      gross: round2(acc.gross + m.grossTotal),
       rental: round2(acc.rental + m.rentalTotal),
       driver: round2(acc.driver + m.driverTotal),
       driverOtP1Hours: round2(acc.driverOtP1Hours + m.driverOtP1Hours),
@@ -287,6 +367,7 @@ export function buildExcavatorMonthlySummary(input: {
     }),
     {
       days: 0,
+      gross: 0,
       rental: 0,
       driver: 0,
       driverOtP1Hours: 0,

@@ -71,6 +71,14 @@ vi.mock('../data/fuelSaleOverrides', () => ({
   listFuelSaleOverrides: (...args: unknown[]) => listFuelSaleOverrides(...args),
 }));
 
+vi.mock('../data/reimbursements', () => ({
+  syncAccruedPayerReimbursements: vi.fn().mockResolvedValue({
+    syncedCount: 0,
+    createdLedgerEntries: [],
+    updatedReimbursements: [],
+  }),
+}));
+
 describe('ReportsPage printable monthly reports', () => {
   beforeEach(() => {
     listCategories.mockResolvedValue([

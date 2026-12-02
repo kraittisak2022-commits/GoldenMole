@@ -1,5 +1,6 @@
 import { ExternalLink, MapPin } from 'lucide-react';
 import type { GoldenMoleLandItem, LandDealOrigin } from '../lib/goldenMoleLand';
+import { formatThaiShortDate } from '../lib/ledgerMonth';
 import {
   calcLandSaleProfit,
   calcRemainingBalance,
@@ -132,7 +133,7 @@ export default function LandDealDetailModal({
               ) : null}
             </div>
             <p className="mt-1 text-xs tabular-nums text-muted">
-              บันทึกเมื่อ {deal.dealDate} · พื้นที่รวม{' '}
+              บันทึกเมื่อ {formatThaiShortDate(deal.dealDate)} · พื้นที่รวม{' '}
               {formatLandArea(deal.areaRai, deal.areaNgan, deal.areaSqWah)}
               {parcels.length > 1 ? ` (${parcels.length} โฉนด)` : ''}
             </p>
@@ -143,7 +144,7 @@ export default function LandDealDetailModal({
         {/* Responsive 2-Column Workspace: Left = Deal & Financials, Right = Google Drive Vault */}
         <div className="grid gap-6 lg:grid-cols-[1.15fr_1fr] lg:items-start">
           {/* LEFT COLUMN */}
-          <div className="space-y-4">
+          <div className="min-w-0 space-y-4">
             {/* Status step switcher + Quick project zone switcher */}
             <div className="space-y-3 rounded-lg border border-border bg-slate-50/70 p-3.5">
               <div className="space-y-1.5">
@@ -233,7 +234,7 @@ export default function LandDealDetailModal({
                   <p className="font-semibold text-emerald-900">ข้อมูลการขายที่ดิน</p>
                   {deal.sale.saleDate ? (
                     <span className="text-xs tabular-nums text-emerald-800">
-                      ขายเมื่อ {deal.sale.saleDate}
+                      ขายเมื่อ {formatThaiShortDate(deal.sale.saleDate)}
                     </span>
                   ) : null}
                 </div>
@@ -312,7 +313,9 @@ export default function LandDealDetailModal({
                 {deal.paymentDate ? (
                   <div className="flex justify-between border-t border-border pt-1 text-muted">
                     <span>วันที่ชำระเงิน</span>
-                    <span className="tabular-nums text-ink">{deal.paymentDate}</span>
+                    <span className="tabular-nums text-ink">
+                      {formatThaiShortDate(deal.paymentDate)}
+                    </span>
                   </div>
                 ) : null}
               </div>
@@ -416,7 +419,7 @@ export default function LandDealDetailModal({
                       {gmItem.extraTransactions.map((tx) => (
                         <tr key={tx.id} className="border-b border-border last:border-0">
                           <td className="whitespace-nowrap px-3 py-2 tabular-nums text-muted">
-                            {tx.date}
+                            {formatThaiShortDate(tx.date)}
                           </td>
                           <td className="px-3 py-2 text-ink">{tx.description}</td>
                           <td className="whitespace-nowrap px-3 py-2 text-right font-medium tabular-nums text-ink">
@@ -432,10 +435,10 @@ export default function LandDealDetailModal({
 
             {/* Additional metadata */}
             <dl className="divide-y divide-border rounded-lg border border-border text-sm">
-              <div className="grid grid-cols-[8.5rem_1fr] gap-2 px-3 py-2.5">
+              <div className="grid grid-cols-1 gap-0.5 px-3 py-2.5 sm:grid-cols-[8.5rem_1fr] sm:gap-2">
                 <dt className="text-muted">ตำแหน่งที่ดิน</dt>
-                <dd className="space-y-1 text-ink">
-                  <p>{deal.location || gmItem?.deal.location || 'ยังไม่ระบุ'}</p>
+                <dd className="min-w-0 space-y-1 text-ink">
+                  <p className="break-words">{deal.location || gmItem?.deal.location || 'ยังไม่ระบุ'}</p>
                   {safeMapUrl ? (
                     <a
                       href={safeMapUrl}
@@ -450,25 +453,27 @@ export default function LandDealDetailModal({
                   ) : null}
                 </dd>
               </div>
-              <div className="grid grid-cols-[8.5rem_1fr] gap-2 px-3 py-2.5">
+              <div className="grid grid-cols-1 gap-0.5 px-3 py-2.5 sm:grid-cols-[8.5rem_1fr] sm:gap-2">
                 <dt className="text-muted">ซื้อเป็นชื่อของใคร</dt>
-                <dd className="font-medium text-ink">{deal.buyerName || 'ยังไม่ระบุ'}</dd>
+                <dd className="min-w-0 break-words font-medium text-ink">{deal.buyerName || 'ยังไม่ระบุ'}</dd>
               </div>
-              <div className="grid grid-cols-[8.5rem_1fr] gap-2 px-3 py-2.5">
+              <div className="grid grid-cols-1 gap-0.5 px-3 py-2.5 sm:grid-cols-[8.5rem_1fr] sm:gap-2">
                 <dt className="text-muted">วันที่นัดโอน</dt>
-                <dd className="tabular-nums text-ink">{deal.transferDate || '—'}</dd>
+                <dd className="tabular-nums text-ink">
+                  {deal.transferDate ? formatThaiShortDate(deal.transferDate) : '—'}
+                </dd>
               </div>
               {deal.notes ? (
-                <div className="grid grid-cols-[8.5rem_1fr] gap-2 px-3 py-2.5">
+                <div className="grid grid-cols-1 gap-0.5 px-3 py-2.5 sm:grid-cols-[8.5rem_1fr] sm:gap-2">
                   <dt className="text-muted">หมายเหตุ</dt>
-                  <dd className="whitespace-pre-wrap text-ink">{deal.notes}</dd>
+                  <dd className="min-w-0 break-words whitespace-pre-wrap text-ink">{deal.notes}</dd>
                 </div>
               ) : null}
             </dl>
           </div>
 
           {/* RIGHT COLUMN: Google Drive Document Vault */}
-          <div className="rounded-xl border border-border bg-slate-50/40 p-4">
+          <div className="min-w-0 rounded-xl border border-border bg-slate-50/40 p-4">
             <LandDealDocumentsPanel
               deal={deal}
               attachments={deal.attachments || []}

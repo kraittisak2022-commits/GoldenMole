@@ -1,4 +1,5 @@
 import type { FaLedgerEntry } from '../types';
+import { formatLedgerEntryDescription, type LedgerPayerResolveContext } from './ledgerPayer';
 
 export const FUEL_CATEGORY_ID = 'cat-fuel';
 const FUEL_PREFIX = 'fuel:';
@@ -18,13 +19,30 @@ export function encodeFuelMeta(meta: FuelMeta): string {
   })}`;
 }
 
-export function parseFuelMeta(entry: Pick<FaLedgerEntry, 'description' | 'quantity' | 'sourceId'>): FuelMeta {
+export function parseFuelMeta(
+  entry: Pick<FaLedgerEntry, 'description' | 'quantity' | 'sourceId'> &
+    Partial<Pick<FaLedgerEntry, 'id' | 'source'>>,
+  payerContext?: LedgerPayerResolveContext,
+): FuelMeta {
+  const displayDescription =
+    entry.source === 'reimbursement'
+      ? formatLedgerEntryDescription(
+          {
+            id: entry.id || '',
+            source: entry.source,
+            sourceId: entry.sourceId ?? null,
+            description: entry.description,
+          },
+          payerContext,
+        )
+      : (entry.description || '').trim();
+
   if (entry.sourceId && entry.sourceId.startsWith(FUEL_PREFIX)) {
     try {
       const parsed = JSON.parse(entry.sourceId.slice(FUEL_PREFIX.length)) as Partial<FuelMeta>;
       const liters = parsed.liters != null && Number(parsed.liters) > 0 ? Number(parsed.liters) : null;
       return {
-        vendor: String(parsed.vendor || entry.description || '').trim(),
+        vendor: String(parsed.vendor || displayDescription || '').trim(),
         fuelType: String(parsed.fuelType || 'น้ำมัน').trim(),
         liters,
       };
@@ -33,7 +51,7 @@ export function parseFuelMeta(entry: Pick<FaLedgerEntry, 'description' | 'quanti
     }
   }
   return {
-    vendor: (entry.description || '').trim(),
+    vendor: displayDescription,
     fuelType: 'น้ำมัน',
     liters: entry.quantity > 1 ? entry.quantity : null,
   };
