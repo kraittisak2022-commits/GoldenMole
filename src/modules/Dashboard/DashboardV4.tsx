@@ -19,6 +19,8 @@ import {
     buildCountRecordTripUnits,
     countRecordMenuStatusLabel,
     formatDashboardMetric,
+    isWebRealtimeV4CountRecordMaskedDay,
+    maskWebRealtimeV4CountRecordTransactions,
 } from './countRecordUtils';
 
 interface DashboardV4Props {
@@ -79,21 +81,26 @@ const DashboardV4 = ({
     const today = getToday();
     const focusDate = selectedDate || today;
     const isToday = focusDate === today;
+    const isCountRecordMaskedDay = isWebRealtimeV4CountRecordMaskedDay(focusDate);
+    const countRecordTransactions = useMemo(
+        () => maskWebRealtimeV4CountRecordTransactions(transactions),
+        [transactions],
+    );
 
     const focusCountRecordStatus = useMemo(
-        () => countRecordMenuStatusLabel(focusDate, transactions, locale, settings?.vehicleCatalog),
-        [focusDate, transactions, locale, settings?.vehicleCatalog],
+        () => countRecordMenuStatusLabel(focusDate, countRecordTransactions, locale, settings?.vehicleCatalog),
+        [focusDate, countRecordTransactions, locale, settings?.vehicleCatalog],
     );
 
     const tripTotal = useMemo(() => {
-        const units = buildCountRecordTripUnits(focusDate, transactions, employees, settings?.vehicleCatalog);
+        const units = buildCountRecordTripUnits(focusDate, countRecordTransactions, employees, settings?.vehicleCatalog);
         return units.reduce((s, u) => s + u.rounds, 0);
-    }, [focusDate, transactions, employees, settings?.vehicleCatalog]);
+    }, [focusDate, countRecordTransactions, employees, settings?.vehicleCatalog]);
 
     const sandRounds = useMemo(() => {
-        const sand = buildCountRecordSandUnit(focusDate, transactions);
+        const sand = buildCountRecordSandUnit(focusDate, countRecordTransactions);
         return sand?.rounds ?? 0;
-    }, [focusDate, transactions]);
+    }, [focusDate, countRecordTransactions]);
 
     const financialSummary = useMemo(() => {
         if (hideFinancial) return null;
@@ -111,16 +118,19 @@ const DashboardV4 = ({
 
     const realtime = useCountRecordRealtime({
         dayKey: focusDate,
-        transactions,
+        transactions: countRecordTransactions,
         employees,
         vehicleCatalog: settings?.vehicleCatalog,
         onRefresh: onRefreshTransactions,
         pollIntervalMs: 60000,
         displayLocale: locale,
+        suppressCountRecordEvents: isCountRecordMaskedDay,
     });
 
     const mobilePresence = useMobilePresence();
-    const boardPulse = realtime.pulseToken > 0;
+    const effectivePulseToken = isCountRecordMaskedDay ? 0 : realtime.pulseToken;
+    const effectiveIncrements = isCountRecordMaskedDay ? [] : realtime.increments;
+    const boardPulse = effectivePulseToken > 0;
     const showRoundManager =
         canManageCountRounds && !shareMode && !!onSaveTransaction && !!onDeleteTransaction;
 
@@ -135,7 +145,7 @@ const DashboardV4 = ({
                     open={roundManagerKind !== null}
                     onClose={() => setRoundManagerKind(null)}
                     dayKey={focusDate}
-                    transactions={transactions}
+                    transactions={countRecordTransactions}
                     employees={employees}
                     settings={settings}
                     onSaveTransaction={onSaveTransaction!}
@@ -340,11 +350,11 @@ const DashboardV4 = ({
                 </div>
 
                 <div className="relative p-4 sm:p-5">
-                    <LiveIncrementOverlay increments={realtime.increments} />
+                    <LiveIncrementOverlay increments={effectiveIncrements} />
                     {shareMode && (
                         <DayOpsBrief
                             dayKey={focusDate}
-                            transactions={transactions}
+                            transactions={countRecordTransactions}
                             employees={employees}
                             vehicleCatalog={settings?.vehicleCatalog}
                         />
@@ -358,10 +368,10 @@ const DashboardV4 = ({
                     />
                     <CountRecordOverview
                         dayKey={focusDate}
-                        transactions={transactions}
+                        transactions={countRecordTransactions}
                         employees={employees}
-                        pulseToken={realtime.pulseToken}
-                        increments={realtime.increments}
+                        pulseToken={effectivePulseToken}
+                        increments={effectiveIncrements}
                         shareMode={shareMode}
                         vehicleCatalog={settings?.vehicleCatalog}
                         onManageRounds={showRoundManager ? (kind) => setRoundManagerKind(kind) : undefined}

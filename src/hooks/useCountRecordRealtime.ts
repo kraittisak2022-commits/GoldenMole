@@ -26,6 +26,7 @@ export interface UseCountRecordRealtimeOptions {
     pollIntervalMs?: number;
     maxActivities?: number;
     displayLocale?: 'th' | 'zh';
+    suppressCountRecordEvents?: boolean;
 }
 
 export interface UseCountRecordRealtimeResult {
@@ -49,6 +50,7 @@ export function useCountRecordRealtime({
     pollIntervalMs = 12000,
     maxActivities = 12,
     displayLocale = 'th',
+    suppressCountRecordEvents = false,
 }: UseCountRecordRealtimeOptions): UseCountRecordRealtimeResult {
     const [pulseToken, setPulseToken] = useState(0);
     const [lastSyncAt, setLastSyncAt] = useState<number | null>(null);
@@ -59,6 +61,7 @@ export function useCountRecordRealtime({
 
     const prevTransactionsRef = useRef<Transaction[]>(transactions);
     const dayKeyRef = useRef(dayKey);
+    const suppressEventsRef = useRef(suppressCountRecordEvents);
 
     const pushActivities = useCallback(
         (items: CountRecordActivity[], incrementItems: CountRecordIncrement[], source: CountRecordSyncSource) => {
@@ -81,20 +84,25 @@ export function useCountRecordRealtime({
     }, [dayKey]);
 
     useEffect(() => {
+        suppressEventsRef.current = suppressCountRecordEvents;
+    }, [suppressCountRecordEvents]);
+
+    useEffect(() => {
         if (!dayKey) return;
         const prev = prevTransactionsRef.current;
-        if (prev !== transactions) {
+        if (prev !== transactions && !suppressCountRecordEvents) {
             const items = diffCountRecordActivities(dayKey, prev, transactions, employees, displayLocale, vehicleCatalog);
             const incItems = diffCountRecordIncrements(dayKey, prev, transactions, employees, vehicleCatalog);
             if (items.length > 0 || incItems.length > 0) pushActivities(items, incItems, 'local');
         }
         prevTransactionsRef.current = transactions;
-    }, [dayKey, transactions, employees, vehicleCatalog, pushActivities, displayLocale]);
+    }, [dayKey, transactions, employees, vehicleCatalog, pushActivities, displayLocale, suppressCountRecordEvents]);
 
     useEffect(() => subscribeTransactionsRealtimeStatus(setChannelStatus), []);
 
     useEffect(() => {
         const onEvent = (event: TransactionsRealtimeEvent) => {
+            if (suppressEventsRef.current) return;
             const key = dayKeyRef.current;
             if (!key) return;
 

@@ -6,6 +6,8 @@ import {
     countRecordMenuStatusLabel,
     diffCountRecordIncrements,
     isCountRecordSandTapRow,
+    isWebRealtimeV4CountRecordMaskedDay,
+    maskWebRealtimeV4CountRecordTransactions,
     vehicleTripPeriodSplit,
 } from './countRecordUtils';
 
@@ -259,5 +261,76 @@ describe('countRecordMenuStatusLabel', () => {
         );
         expect(label).toContain('2 คัน');
         expect(label).toContain('43 เที่ยว');
+    });
+});
+
+describe('maskWebRealtimeV4CountRecordTransactions', () => {
+    it('flags only 2026-12-13 (13/12/69 BE) as masked', () => {
+        expect(isWebRealtimeV4CountRecordMaskedDay('2026-12-13')).toBe(true);
+        expect(isWebRealtimeV4CountRecordMaskedDay('2026-12-13T08:00:00+07:00')).toBe(true);
+        expect(isWebRealtimeV4CountRecordMaskedDay('2026-12-12')).toBe(false);
+        expect(isWebRealtimeV4CountRecordMaskedDay('2026-12-14')).toBe(false);
+    });
+
+    it('masks only count-record trip and sand rows on 2026-12-13 while keeping other categories and dates', () => {
+        const txs: Transaction[] = [
+            trip({ id: 'trip-13', date: '2026-12-13', perCarTrips: 12 }),
+            trip({ id: 'trip-13-iso', date: '2026-12-13T09:15:00+07:00', perCarTrips: 5 }),
+            sand({ id: 'sand-13', date: '2026-12-13', drumsObtained: 30 }),
+            {
+                id: 'labor-13',
+                date: '2026-12-13',
+                type: 'Expense',
+                category: 'Labor',
+                subCategory: 'Attendance',
+                description: 'มาทำงาน',
+                amount: 500,
+                employeeIds: ['e1'],
+                laborStatus: 'Work',
+            },
+            {
+                id: 'macro-13',
+                date: '2026-12-13',
+                type: 'Expense',
+                category: 'Vehicle',
+                description: 'งานแม็คโคร',
+                amount: 4500,
+                vehicleId: 'รถแม็คโคร SK200-8 (น้องโกลเด้น)',
+                workType: 'FullDay',
+            },
+            {
+                id: 'fuel-13',
+                date: '2026-12-13',
+                type: 'Expense',
+                category: 'Fuel',
+                description: 'เติมน้ำมัน',
+                amount: 2400,
+                quantity: 80,
+                unit: 'L',
+                vehicleId: 'รถแม็คโคร SK200-8 (น้องโกลเด้น)',
+                fuelType: 'Diesel',
+                fuelMovement: 'stock_out',
+            },
+            {
+                id: 'income-13',
+                date: '2026-12-13',
+                type: 'Income',
+                category: 'Income',
+                description: 'ขายทราย',
+                amount: 5000,
+            },
+            trip({ id: 'trip-12', date: '2026-12-12', perCarTrips: 10 }),
+            sand({ id: 'sand-14', date: '2026-12-14', drumsObtained: 25 }),
+        ];
+
+        const masked = maskWebRealtimeV4CountRecordTransactions(txs);
+        expect(masked.map((t) => t.id)).toEqual([
+            'labor-13',
+            'macro-13',
+            'fuel-13',
+            'income-13',
+            'trip-12',
+            'sand-14',
+        ]);
     });
 });

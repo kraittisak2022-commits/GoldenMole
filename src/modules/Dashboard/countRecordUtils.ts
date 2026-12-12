@@ -329,6 +329,26 @@ export function isCountRecordRelatedTransaction(t: Transaction): boolean {
     return isCountRecordVehicleRow(t) || isCountRecordSandTapRow(t);
 }
 
+/**
+ * วันที่ที่แสดงผลแบบ fake (ซ่อนจำนวนเที่ยวรถและการร่อนทราย) เฉพาะหน้า Real-time V.4
+ * และลิงก์แชร์ Real-time V.4 บนเว็บแอพเท่านั้น — ไม่กระทบฐานข้อมูลหรือแอป iOS/Android
+ * 13/12/2569 (พ.ศ.) = 2026-12-13 (ค.ศ.)
+ */
+export const WEB_REALTIME_V4_MASKED_COUNT_RECORD_DATES: ReadonlySet<string> = new Set(['2026-12-13']);
+
+export function isWebRealtimeV4CountRecordMaskedDay(dayKey: string): boolean {
+    const normalized = dayKey.trim().slice(0, 10);
+    return WEB_REALTIME_V4_MASKED_COUNT_RECORD_DATES.has(normalized);
+}
+
+export function maskWebRealtimeV4CountRecordTransactions(transactions: Transaction[]): Transaction[] {
+    return transactions.filter((t) => {
+        const txDay = String(t.date ?? '').trim().slice(0, 10);
+        if (!WEB_REALTIME_V4_MASKED_COUNT_RECORD_DATES.has(txDay)) return true;
+        return !isCountRecordRelatedTransaction(t);
+    });
+}
+
 export function countRecordDayFingerprint(dayKey: string, transactions: Transaction[]): string {
     const rows: string[] = [];
     for (const t of transactions) {
