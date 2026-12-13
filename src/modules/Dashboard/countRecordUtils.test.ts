@@ -265,21 +265,29 @@ describe('countRecordMenuStatusLabel', () => {
 });
 
 describe('maskWebRealtimeV4CountRecordTransactions', () => {
-    it('flags only 2026-12-13 (13/12/69 BE) as masked', () => {
+    it('flags only 2026-12-13 through 2026-12-15 (13-15/12/69 BE) as masked', () => {
         expect(isWebRealtimeV4CountRecordMaskedDay('2026-12-13')).toBe(true);
         expect(isWebRealtimeV4CountRecordMaskedDay('2026-12-13T08:00:00+07:00')).toBe(true);
+        expect(isWebRealtimeV4CountRecordMaskedDay('2026-12-14')).toBe(true);
+        expect(isWebRealtimeV4CountRecordMaskedDay('2026-12-14T15:30:00+07:00')).toBe(true);
+        expect(isWebRealtimeV4CountRecordMaskedDay('2026-12-15')).toBe(true);
+        expect(isWebRealtimeV4CountRecordMaskedDay('2026-12-15T23:59:59+07:00')).toBe(true);
         expect(isWebRealtimeV4CountRecordMaskedDay('2026-12-12')).toBe(false);
-        expect(isWebRealtimeV4CountRecordMaskedDay('2026-12-14')).toBe(false);
+        expect(isWebRealtimeV4CountRecordMaskedDay('2026-12-16')).toBe(false);
     });
 
-    it('masks only count-record trip and sand rows on 2026-12-13 while keeping other categories and dates', () => {
+    it('masks only count-record trip and sand rows on 2026-12-13..15 while keeping other categories and dates', () => {
         const txs: Transaction[] = [
             trip({ id: 'trip-13', date: '2026-12-13', perCarTrips: 12 }),
             trip({ id: 'trip-13-iso', date: '2026-12-13T09:15:00+07:00', perCarTrips: 5 }),
             sand({ id: 'sand-13', date: '2026-12-13', drumsObtained: 30 }),
+            trip({ id: 'trip-14', date: '2026-12-14', perCarTrips: 18 }),
+            sand({ id: 'sand-14', date: '2026-12-14', drumsObtained: 25 }),
+            trip({ id: 'trip-15', date: '2026-12-15', perCarTrips: 20 }),
+            sand({ id: 'sand-15', date: '2026-12-15T10:00:00+07:00', drumsObtained: 35 }),
             {
-                id: 'labor-13',
-                date: '2026-12-13',
+                id: 'labor-14',
+                date: '2026-12-14',
                 type: 'Expense',
                 category: 'Labor',
                 subCategory: 'Attendance',
@@ -289,8 +297,8 @@ describe('maskWebRealtimeV4CountRecordTransactions', () => {
                 laborStatus: 'Work',
             },
             {
-                id: 'macro-13',
-                date: '2026-12-13',
+                id: 'macro-15',
+                date: '2026-12-15',
                 type: 'Expense',
                 category: 'Vehicle',
                 description: 'งานแม็คโคร',
@@ -320,17 +328,17 @@ describe('maskWebRealtimeV4CountRecordTransactions', () => {
                 amount: 5000,
             },
             trip({ id: 'trip-12', date: '2026-12-12', perCarTrips: 10 }),
-            sand({ id: 'sand-14', date: '2026-12-14', drumsObtained: 25 }),
+            sand({ id: 'sand-16', date: '2026-12-16', drumsObtained: 28 }),
         ];
 
         const masked = maskWebRealtimeV4CountRecordTransactions(txs);
         expect(masked.map((t) => t.id)).toEqual([
-            'labor-13',
-            'macro-13',
+            'labor-14',
+            'macro-15',
             'fuel-13',
             'income-13',
             'trip-12',
-            'sand-14',
+            'sand-16',
         ]);
     });
 });

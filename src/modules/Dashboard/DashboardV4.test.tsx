@@ -103,6 +103,8 @@ const buildDayTransactions = (ymd: string, suffix: string): Transaction[] => [
 const TRANSACTIONS: Transaction[] = [
     ...buildDayTransactions('2026-12-13', '13'),
     ...buildDayTransactions('2026-12-14', '14'),
+    ...buildDayTransactions('2026-12-15', '15'),
+    ...buildDayTransactions('2026-12-16', '16'),
 ];
 
 afterEach(() => {
@@ -187,14 +189,50 @@ describe('DashboardV4 2026-12-13 (13/12/69 BE) fake empty count-record masking',
         expect(screen.getByText('มาทำงาน 2 คน')).toBeInTheDocument();
     });
 
-    it('shows real trips and sand on 2026-12-14 (both normal and shareMode) and masks when switching back to 2026-12-13', () => {
+    it.each(['2026-12-14', '2026-12-15'])('also shows fake empty trips and sand on %s in both web Real-time V.4 and shareMode while keeping macro and attendance normal', (maskedYmd) => {
         vi.useFakeTimers();
-        vi.setSystemTime(new Date('2026-12-14T11:00:00+07:00'));
+        vi.setSystemTime(new Date(`${maskedYmd}T10:00:00+07:00`));
 
         const { rerender } = render(
             <DashboardV4
                 transactions={TRANSACTIONS}
-                dateFilter={{ start: '2026-12-01', end: '2026-12-14' }}
+                dateFilter={{ start: '2026-12-01', end: maskedYmd }}
+                employees={EMPLOYEES}
+            />,
+        );
+
+        expect(screen.getByText('ยังไม่มีเที่ยวที่บันทึก')).toBeInTheDocument();
+        expect(screen.getByText('ยังไม่มีรอบที่บันทึก')).toBeInTheDocument();
+        expect(screen.queryByText('รถดรัมโอเว่น')).not.toBeInTheDocument();
+        expect(screen.getByText('รถแม็คโคร SK200-8 (น้องโกลเด้น)')).toBeInTheDocument();
+        expect(screen.getByText('มาทำงาน 2 คน')).toBeInTheDocument();
+
+        rerender(
+            <DashboardV4
+                transactions={TRANSACTIONS}
+                dateFilter={{ start: '2026-12-01', end: maskedYmd }}
+                employees={EMPLOYEES}
+                shareMode
+            />,
+        );
+
+        expect(screen.getByText('ยังไม่มีเที่ยวที่บันทึก')).toBeInTheDocument();
+        expect(screen.getByText('ยังไม่มีรอบที่บันทึก')).toBeInTheDocument();
+        expect(screen.getByText('0 คัน')).toBeInTheDocument();
+        expect(screen.getByText('1 คัน')).toBeInTheDocument();
+        expect(screen.getByText('ยังไม่มีข้อมูลเวลา')).toBeInTheDocument();
+        expect(screen.getByText('รถแม็คโคร SK200-8 (น้องโกลเด้น)')).toBeInTheDocument();
+        expect(screen.getByText('มาทำงาน 2 คน')).toBeInTheDocument();
+    });
+
+    it('shows real trips and sand on 2026-12-16 (both normal and shareMode) and masks when switching back to 2026-12-15', () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date('2026-12-16T11:00:00+07:00'));
+
+        const { rerender } = render(
+            <DashboardV4
+                transactions={TRANSACTIONS}
+                dateFilter={{ start: '2026-12-01', end: '2026-12-16' }}
                 employees={EMPLOYEES}
             />,
         );
@@ -205,11 +243,11 @@ describe('DashboardV4 2026-12-13 (13/12/69 BE) fake empty count-record masking',
         expect(screen.getByText('40')).toBeInTheDocument();
         expect(screen.getByText('มาทำงาน 2 คน')).toBeInTheDocument();
 
-        // Also normal in shareMode on 2026-12-14
+        // Also normal in shareMode on 2026-12-16
         rerender(
             <DashboardV4
                 transactions={TRANSACTIONS}
-                dateFilter={{ start: '2026-12-01', end: '2026-12-14' }}
+                dateFilter={{ start: '2026-12-01', end: '2026-12-16' }}
                 employees={EMPLOYEES}
                 shareMode
             />,
@@ -219,9 +257,9 @@ describe('DashboardV4 2026-12-13 (13/12/69 BE) fake empty count-record masking',
         expect(screen.queryByText('ยังไม่มีรอบที่บันทึก')).not.toBeInTheDocument();
         expect(screen.getAllByText('1 คัน').length).toBeGreaterThanOrEqual(2);
 
-        // Switching selected date to 2026-12-13 masks trips & sand while keeping macro & attendance
+        // Switching selected date to 2026-12-15 masks trips & sand while keeping macro & attendance
         const dateInputs = screen.getAllByLabelText('เลือกวันที่');
-        fireEvent.change(dateInputs[0]!, { target: { value: '2026-12-13' } });
+        fireEvent.change(dateInputs[0]!, { target: { value: '2026-12-15' } });
 
         expect(screen.getByText('ยังไม่มีเที่ยวที่บันทึก')).toBeInTheDocument();
         expect(screen.getByText('ยังไม่มีรอบที่บันทึก')).toBeInTheDocument();

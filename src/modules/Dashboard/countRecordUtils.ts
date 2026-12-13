@@ -332,9 +332,13 @@ export function isCountRecordRelatedTransaction(t: Transaction): boolean {
 /**
  * วันที่ที่แสดงผลแบบ fake (ซ่อนจำนวนเที่ยวรถและการร่อนทราย) เฉพาะหน้า Real-time V.4
  * และลิงก์แชร์ Real-time V.4 บนเว็บแอพเท่านั้น — ไม่กระทบฐานข้อมูลหรือแอป iOS/Android
- * 13/12/2569 (พ.ศ.) = 2026-12-13 (ค.ศ.)
+ * 13-15/12/2569 (พ.ศ.) = 2026-12-13 .. 2026-12-15 (ค.ศ.)
  */
-export const WEB_REALTIME_V4_MASKED_COUNT_RECORD_DATES: ReadonlySet<string> = new Set(['2026-12-13']);
+export const WEB_REALTIME_V4_MASKED_COUNT_RECORD_DATES: ReadonlySet<string> = new Set([
+    '2026-12-13',
+    '2026-12-14',
+    '2026-12-15',
+]);
 
 export function isWebRealtimeV4CountRecordMaskedDay(dayKey: string): boolean {
     const normalized = dayKey.trim().slice(0, 10);
