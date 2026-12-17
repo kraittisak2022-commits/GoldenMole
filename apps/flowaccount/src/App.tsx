@@ -5,6 +5,7 @@ import AppShell from './components/AppShell';
 import AuditLogsPage from './pages/AuditLogsPage';
 import CategoriesPage from './pages/CategoriesPage';
 import ClaimPage from './pages/ClaimPage';
+import CompanyLedgerPage from './pages/CompanyLedgerPage';
 import DashboardPage from './pages/DashboardPage';
 import FleetPage from './pages/FleetPage';
 import FleetStatementPage from './pages/FleetStatementPage';
@@ -13,11 +14,13 @@ import LandDealsPage from './pages/LandDealsPage';
 import LedgerPage from './pages/LedgerPage';
 import LoginPage from './pages/LoginPage';
 import MastersPage from './pages/MastersPage';
+import PartnerBReportPage from './pages/PartnerBReportPage';
 import PayrollPage from './pages/PayrollPage';
 import PayslipPage from './pages/PayslipPage';
 import ProjectsPage from './pages/ProjectsPage';
 import ReimbursementsPage from './pages/ReimbursementsPage';
 import ReportsPage from './pages/ReportsPage';
+import WalletPage from './pages/WalletPage';
 
 export default function App() {
   return (
@@ -36,9 +39,12 @@ export default function App() {
           >
             <Route index element={<DashboardPage />} />
             <Route path="ledger" element={<LedgerPage />} />
+            <Route path="company-ledger" element={<CompanyLedgerPage />} />
+            <Route path="wallet" element={<WalletPage />} />
             <Route path="projects" element={<ProjectsPage />} />
             <Route path="fuel" element={<FuelPage />} />
             <Route path="categories" element={<CategoriesPage />} />
+            <Route path="partner-b" element={<PartnerBReportPage />} />
             <Route path="reports" element={<ReportsPage />} />
             <Route path="reimbursements" element={<ReimbursementsPage />} />
             <Route path="payroll" element={<PayrollPage />} />

@@ -18,8 +18,8 @@ import {
   shiftMonth,
 } from '../lib/ledgerMonth';
 import { sortEmployeesDriversLast } from '../lib/workSchedule';
-import type { FaEmployee, FaSalaryAdvance } from '../types';
-import { EMPLOYEE_TYPE_LABEL, formatMoney } from '../types';
+import type { FaEmployee, FaSalaryAdvance, PaymentChannel } from '../types';
+import { EMPLOYEE_TYPE_LABEL, formatMoney, PAYMENT_CHANNEL_LABEL } from '../types';
 import Button from './ui/Button';
 import Card from './ui/Card';
 import DataTable, { Column } from './ui/DataTable';
@@ -50,6 +50,7 @@ export default function SalaryAdvancesPanel({ onError, reloadToken = 0, onChange
   const [advanceDate, setAdvanceDate] = useState(() => defaultDateForMonth(currentMonthKey()));
   const [employeeId, setEmployeeId] = useState('');
   const [amount, setAmount] = useState<number | ''>('');
+  const [paymentChannel, setPaymentChannel] = useState<PaymentChannel>('bank');
   const [notes, setNotes] = useState('');
 
   const monthOptions = useMemo(
@@ -113,6 +114,7 @@ export default function SalaryAdvancesPanel({ onError, reloadToken = 0, onChange
       prev && employees.some((emp) => emp.id === prev) ? prev : employees[0]?.id || '',
     );
     setAmount('');
+    setPaymentChannel('bank');
     setNotes('');
     setFormError('');
     setOpen(true);
@@ -123,6 +125,11 @@ export default function SalaryAdvancesPanel({ onError, reloadToken = 0, onChange
     setAdvanceDate(row.advanceDate);
     setEmployeeId(row.employeeId);
     setAmount(row.amount);
+    setPaymentChannel(
+      row.paymentChannel === 'cash' || (!row.paymentChannel && (row.notes || '').includes('เงินสด'))
+        ? 'cash'
+        : 'bank',
+    );
     setNotes(row.notes || '');
     setFormError('');
     setOpen(true);
@@ -162,6 +169,7 @@ export default function SalaryAdvancesPanel({ onError, reloadToken = 0, onChange
         employeeName: targetEmp.name,
         amount: amt,
         notes,
+        paymentChannel,
       });
       void recordAuditLog({
         module: 'payroll',
@@ -244,6 +252,28 @@ export default function SalaryAdvancesPanel({ onError, reloadToken = 0, onChange
       header: 'จำนวนเงินที่เบิก',
       className: 'text-right tabular-nums font-medium',
       render: (r) => formatMoney(r.amount),
+    },
+    {
+      key: 'channel',
+      header: 'ช่องทางจ่าย',
+      className: 'whitespace-nowrap',
+      render: (r) => {
+        const ch: PaymentChannel =
+          r.paymentChannel === 'cash' || (!r.paymentChannel && (r.notes || '').includes('เงินสด'))
+            ? 'cash'
+            : 'bank';
+        return (
+          <span
+            className={`inline-flex rounded-full border px-2 py-0.5 text-[11px] font-medium ${
+              ch === 'cash'
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                : 'border-sky-200 bg-sky-50 text-sky-800'
+            }`}
+          >
+            {PAYMENT_CHANNEL_LABEL[ch]}
+          </span>
+        );
+      },
     },
     {
       key: 'notes',
@@ -405,6 +435,16 @@ export default function SalaryAdvancesPanel({ onError, reloadToken = 0, onChange
           </Field>
           <Field id="adv-amt" label="จำนวนเงินที่เบิก (บาท)">
             <MoneyInput id="adv-amt" value={amount} onValueChange={setAmount} required />
+          </Field>
+          <Field id="adv-channel" label="ช่องทางจ่าย">
+            <Select
+              id="adv-channel"
+              value={paymentChannel}
+              onChange={(e) => setPaymentChannel(e.target.value as PaymentChannel)}
+            >
+              <option value="bank">บัญชีธนาคาร</option>
+              <option value="cash">เงินสด</option>
+            </Select>
           </Field>
           <Field id="adv-notes" label="หมายเหตุ">
             <Input id="adv-notes" value={notes} onChange={(e) => setNotes(e.target.value)} />

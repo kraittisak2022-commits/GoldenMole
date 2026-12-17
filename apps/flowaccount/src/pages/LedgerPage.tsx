@@ -1,6 +1,6 @@
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Check, Copy, FolderKanban, History, Table } from 'lucide-react';
+import { Check, Copy, FolderKanban, History, Search, Table, X } from 'lucide-react';
 import { recordAuditLog } from '../data/auditLogs';
 import { listCategories, sortCategories } from '../data/categories';
 import { listExcavatorLedgerEntries, updateExcavatorLedgerPaidBy } from '../data/excavatorLedger';
@@ -9,6 +9,7 @@ import {
   listLedgerEntries,
   saveLedgerEntry,
   updateLedgerEntryCategory,
+  updateLedgerEntryDescription,
   updateLedgerEntryPaidBy,
   updateLedgerEntrySourceId,
 } from '../data/ledger';
@@ -21,6 +22,7 @@ import {
   syncAccruedPayerReimbursements,
   syncLedgerEntryToReimbursement,
   updateReimbursementCategory,
+  updateReimbursementDescription,
 } from '../data/reimbursements';
 import {
   copyTextToClipboard,
@@ -54,7 +56,13 @@ import {
   getHiddenCategoryIdSet,
   type HiddenCategoriesByMonth,
 } from '../lib/monthCategories';
-import { isDerivedExcavatorEntry, mergeLedgerWithExcavator } from '../lib/excavatorLedger';
+import {
+  isDerivedExcavatorEntry,
+  isDerivedFleetEntry,
+  isDerivedTruckPaidEntry,
+  isDerivedTruckTripEntry,
+  mergeLedgerWithExcavator,
+} from '../lib/excavatorLedger';
 import { diffFields, diffLedgerEntry } from '../lib/auditLog';
 import { isProjectCategory } from '../lib/categoryGroups';
 import { isDerivedPayrollEntry, mergeLedgerWithPayroll } from '../lib/payrollLedger';
@@ -92,6 +100,8 @@ export default function LedgerPage() {
   const [monthKey, setMonthKey] = useState(() => currentMonthKey());
   const [filterCategoryId, setFilterCategoryId] = useState('');
   const [filterPayerKey, setFilterPayerKey] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchAllMonths, setSearchAllMonths] = useState(true);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [entryOpen, setEntryOpen] = useState(false);
@@ -103,6 +113,9 @@ export default function LedgerPage() {
   const [updatingPaidById, setUpdatingPaidById] = useState<string | null>(null);
   const [updatingPayerId, setUpdatingPayerId] = useState<string | null>(null);
   const [updatingCategoryId, setUpdatingCategoryId] = useState<string | null>(null);
+  const [editingDescId, setEditingDescId] = useState<string | null>(null);
+  const [editingDescValue, setEditingDescValue] = useState('');
+  const [updatingDescId, setUpdatingDescId] = useState<string | null>(null);
   const [copiedMode, setCopiedMode] = useState<'line' | 'tsv' | null>(null);
   const copyTimerRef = useRef<number | null>(null);
 
@@ -205,8 +218,8 @@ export default function LedgerPage() {
         .sort((a, b) => {
           const dateDiff = a.date.localeCompare(b.date);
           if (dateDiff !== 0) return dateDiff;
-          const aDerived = isDerivedPayrollEntry(a) || isDerivedExcavatorEntry(a) ? 1 : 0;
-          const bDerived = isDerivedPayrollEntry(b) || isDerivedExcavatorEntry(b) ? 1 : 0;
+          const aDerived = isDerivedPayrollEntry(a) || isDerivedFleetEntry(a) ? 1 : 0;
+          const bDerived = isDerivedPayrollEntry(b) || isDerivedFleetEntry(b) ? 1 : 0;
           if (aDerived !== bDerived) return aDerived - bDerived;
           const createdDiff = (a.createdAt || '').localeCompare(b.createdAt || '');
           if (createdDiff !== 0) return createdDiff;
@@ -304,17 +317,65 @@ export default function LedgerPage() {
     return options;
   }, [activePayers, payerKey, payersById]);
 
+  const trimmedSearch = searchQuery.trim();
+  const isCrossMonthSearch = Boolean(trimmedSearch) && searchAllMonths;
+
   const filteredEntries = useMemo(() => {
-    return monthEntries.filter((e) => {
+    const baseEntries = isCrossMonthSearch
+      ? entries
+          .slice()
+          .sort((a, b) => {
+            const dateDiff = b.date.localeCompare(a.date);
+            if (dateDiff !== 0) return dateDiff;
+            const createdDiff = (b.createdAt || '').localeCompare(a.createdAt || '');
+            if (createdDiff !== 0) return createdDiff;
+            return b.id.localeCompare(a.id);
+          })
+      : monthEntries;
+
+    const keywords = trimmedSearch
+      ? trimmedSearch.toLowerCase().split(/\s+/).filter(Boolean)
+      : [];
+
+    return baseEntries.filter((e) => {
       if (filterCategoryId && e.categoryId !== filterCategoryId) return false;
-      if (filterPayerKey === '__none__') return !entryPayerMap.has(e.id);
-      if (filterPayerKey) {
+      if (filterPayerKey === '__none__') {
+        if (entryPayerMap.has(e.id)) return false;
+      } else if (filterPayerKey) {
         const info = entryPayerMap.get(e.id);
-        return info ? getPayerFilterKey(info) === filterPayerKey : false;
+        if (!info || getPayerFilterKey(info) !== filterPayerKey) return false;
+      }
+      if (keywords.length > 0) {
+        const info = entryPayerMap.get(e.id);
+        const displayDesc = formatLedgerEntryDescription(e, payerContext, info?.payerName);
+        const catName = catMap.get(e.categoryId)?.name || '';
+        const haystack = [
+          displayDesc,
+          e.description,
+          catName,
+          info?.payerName || '',
+          formatThaiShortDate(e.date),
+          e.date,
+          String(e.amount),
+          formatMoney(e.amount),
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!keywords.every((kw) => haystack.includes(kw))) return false;
       }
       return true;
     });
-  }, [monthEntries, filterCategoryId, filterPayerKey, entryPayerMap]);
+  }, [
+    isCrossMonthSearch,
+    entries,
+    monthEntries,
+    trimmedSearch,
+    filterCategoryId,
+    filterPayerKey,
+    entryPayerMap,
+    payerContext,
+    catMap,
+  ]);
 
   const filterCategoryName = filterCategoryId
     ? catMap.get(filterCategoryId)?.name || 'หมวดที่เลือก'
@@ -329,7 +390,7 @@ export default function LedgerPage() {
         ? filterPayerOptions.find((o) => o.key === filterPayerKey)?.label || ''
         : '';
 
-  const excludeUnpaidAdvances = !filterCategoryId && !filterPayerKey;
+  const excludeUnpaidAdvances = !filterCategoryId && !filterPayerKey && !trimmedSearch;
 
   const categoryTotals = useMemo(
     () =>
@@ -371,8 +432,8 @@ export default function LedgerPage() {
         await Promise.all([
           listLedgerEntries(),
           listCategories({ includeArchived: true }),
-          listPayrollLedgerEntries(),
-          listExcavatorLedgerEntries(),
+          listPayrollLedgerEntries({ paidOnly: true, includeDrivers: true, deductDailyAdvances: true }),
+          listExcavatorLedgerEntries({ rentalOnly: true, includeAllTrucks: true }),
           listMonthHiddenCategories(),
           listPayers({ includeInactive: true }),
           listReimbursements(),
@@ -572,7 +633,7 @@ export default function LedgerPage() {
       const text =
         mode === 'line'
           ? formatLedgerEntriesForLine({
-              monthLabel: formatMonthLabel(monthKey),
+              monthLabel: isCrossMonthSearch ? 'ทุกเดือน' : formatMonthLabel(monthKey),
               filterCategoryName: filterCategoryId ? filterCategoryName : null,
               filterCategoryKind,
               filterPayerName: filterPayerLabel || null,
@@ -710,8 +771,8 @@ export default function LedgerPage() {
     );
     try {
       if (isDerivedPayrollEntry(entry)) {
-        await updatePayrollLedgerPaidBy(entry, nextPaidBy);
-      } else if (isDerivedExcavatorEntry(entry)) {
+        await updatePayrollLedgerPaidBy(entry, nextPaidBy, { includeDrivers: true, paidOnly: true });
+      } else if (isDerivedFleetEntry(entry)) {
         await updateExcavatorLedgerPaidBy(entry, nextPaidBy);
       } else {
         await updateLedgerEntryPaidBy(entry.id, nextPaidBy);
@@ -800,7 +861,7 @@ export default function LedgerPage() {
   const handleInlineCategoryChange = async (entry: FaLedgerEntry, nextCategoryId: string) => {
     const trimmed = nextCategoryId.trim();
     if (!trimmed || trimmed === entry.categoryId) return;
-    if (isDerivedPayrollEntry(entry) || isDerivedExcavatorEntry(entry)) return;
+    if (isDerivedPayrollEntry(entry) || isDerivedFleetEntry(entry)) return;
 
     const prevCategoryId = entry.categoryId;
     const linkedReimb =
@@ -866,6 +927,94 @@ export default function LedgerPage() {
     }
   };
 
+  const startInlineRename = (entry: FaLedgerEntry) => {
+    if (isDerivedPayrollEntry(entry) || isDerivedFleetEntry(entry)) return;
+    setEditingDescId(entry.id);
+    setEditingDescValue(formatLedgerEntryDescription(entry, payerContext));
+    setError('');
+  };
+
+  const cancelInlineRename = () => {
+    setEditingDescId(null);
+    setEditingDescValue('');
+  };
+
+  const submitInlineRename = async (entry: FaLedgerEntry) => {
+    const trimmed = editingDescValue.trim();
+    if (!trimmed) return;
+    const prevDisplay = formatLedgerEntryDescription(entry, payerContext);
+    if (trimmed === prevDisplay && trimmed === entry.description) {
+      cancelInlineRename();
+      return;
+    }
+
+    const prevRawDesc = entry.description;
+    const linkedReimb =
+      reimbursementsByLedgerId.get(entry.id) ??
+      (entry.source === 'reimbursement' && entry.sourceId
+        ? reimbursementsById.get(entry.sourceId)
+        : undefined);
+    const prevReimbDesc = linkedReimb?.description;
+
+    setError('');
+    setUpdatingDescId(entry.id);
+    setEntries((prev) =>
+      prev.map((row) => (row.id === entry.id ? { ...row, description: trimmed } : row)),
+    );
+    if (linkedReimb) {
+      setReimbursements((prev) =>
+        prev.map((item) =>
+          item.id === linkedReimb.id ? { ...item, description: trimmed } : item,
+        ),
+      );
+    }
+    setEditingDescId(null);
+    setEditingDescValue('');
+
+    try {
+      if (linkedReimb) {
+        await updateReimbursementDescription({
+          id: linkedReimb.id,
+          description: trimmed,
+          ledgerEntryId: entry.id,
+        });
+      } else {
+        await updateLedgerEntryDescription(entry.id, trimmed);
+      }
+
+      void recordAuditLog({
+        module: 'ledger',
+        operation: 'update',
+        entityLabel: `${trimmed} (${entry.date})`,
+        entityId: entry.id,
+        actor: user,
+        changes: [
+          {
+            field: 'รายการ',
+            before: prevDisplay,
+            after: trimmed,
+          },
+        ],
+      });
+      await reload({ silent: true });
+    } catch (err) {
+      setEntries((prev) =>
+        prev.map((row) => (row.id === entry.id ? { ...row, description: prevRawDesc } : row)),
+      );
+      if (linkedReimb && prevReimbDesc !== undefined) {
+        setReimbursements((prev) =>
+          prev.map((item) =>
+            item.id === linkedReimb.id ? { ...item, description: prevReimbDesc } : item,
+          ),
+        );
+      }
+      setError(err instanceof Error ? err.message : 'บันทึกชื่อรายการไม่สำเร็จ');
+      await reload({ silent: true, preserveError: true });
+    } finally {
+      setUpdatingDescId((cur) => (cur === entry.id ? null : cur));
+    }
+  };
+
   const columns: Column<FaLedgerEntry>[] = [
     {
       key: 'date',
@@ -877,11 +1026,53 @@ export default function LedgerPage() {
       key: 'desc',
       header: 'รายการ',
       className: 'min-w-[14rem] w-[36%] max-w-xl px-2 sm:px-3',
-      render: (r) => (
-        <span className="break-words leading-snug">
-          {formatLedgerEntryDescription(r, payerContext)}
-        </span>
-      ),
+      render: (r) =>
+        editingDescId === r.id ? (
+          <form
+            className="flex flex-wrap items-center gap-1.5"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void submitInlineRename(r);
+            }}
+          >
+            <input
+              type="text"
+              aria-label="แก้ไขชื่อรายการ"
+              value={editingDescValue}
+              disabled={updatingDescId === r.id}
+              autoFocus
+              onChange={(e) => setEditingDescValue(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  cancelInlineRename();
+                }
+              }}
+              className="min-h-8 min-w-[12rem] flex-1 rounded-md border border-accent bg-white px-2 py-1 text-sm text-ink focus:outline-none"
+            />
+            <Button
+              type="submit"
+              aria-label="บันทึกชื่อ"
+              disabled={!editingDescValue.trim() || updatingDescId === r.id}
+              className="min-h-8 px-2.5 py-1 text-xs"
+            >
+              บันทึก
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={updatingDescId === r.id}
+              onClick={cancelInlineRename}
+              className="min-h-8 px-2 py-1 text-xs"
+            >
+              ยกเลิก
+            </Button>
+          </form>
+        ) : (
+          <span className="break-words leading-snug">
+            {formatLedgerEntryDescription(r, payerContext)}
+          </span>
+        ),
     },
     {
       key: 'cat',
@@ -889,7 +1080,7 @@ export default function LedgerPage() {
       className: 'w-[10.5rem] whitespace-nowrap px-2',
       render: (r: FaLedgerEntry) => {
         const currentName = catMap.get(r.categoryId)?.name || r.categoryId;
-        if (isDerivedPayrollEntry(r) || isDerivedExcavatorEntry(r)) {
+        if (isDerivedPayrollEntry(r) || isDerivedFleetEntry(r)) {
           return <span className="line-clamp-2 break-words">{currentName}</span>;
         }
         const baseOptions =
@@ -1083,6 +1274,13 @@ export default function LedgerPage() {
           >
             หน้าเงินเดือน →
           </Link>
+        ) : isDerivedTruckPaidEntry(r) || isDerivedTruckTripEntry(r) ? (
+          <Link
+            to={`/fleet?month=${encodeURIComponent(r.date.slice(0, 7))}&tab=trucks`}
+            className="inline-flex min-h-9 items-center px-2 text-xs font-medium text-accent hover:underline"
+          >
+            หน้าต้นทุนรถ →
+          </Link>
         ) : isDerivedExcavatorEntry(r) || r.source === 'fleet' ? (
           <Link
             to={`/fleet?month=${encodeURIComponent(r.date.slice(0, 7))}&tab=excavators`}
@@ -1091,12 +1289,24 @@ export default function LedgerPage() {
             หน้าต้นทุนรถ →
           </Link>
         ) : r.source === 'reimbursement' ? (
-          <Link
-            to="/reimbursements"
-            className="inline-flex min-h-9 items-center px-2 text-xs font-medium text-accent hover:underline"
-          >
-            เบิกสำรองจ่าย →
-          </Link>
+          <div className="flex items-center justify-end gap-1">
+            <Button
+              type="button"
+              variant="ghost"
+              className="min-h-9 px-2"
+              aria-label={`แก้ไขชื่อ ${formatLedgerEntryDescription(r, payerContext)}`}
+              disabled={updatingDescId === r.id}
+              onClick={() => startInlineRename(r)}
+            >
+              แก้ไขชื่อ
+            </Button>
+            <Link
+              to="/reimbursements"
+              className="inline-flex min-h-9 items-center px-2 text-xs font-medium text-accent hover:underline"
+            >
+              เบิกสำรองจ่าย →
+            </Link>
+          </div>
         ) : (
           <span className="text-xs text-muted">{r.source}</span>
         ),
@@ -1107,9 +1317,9 @@ export default function LedgerPage() {
     <div className="mx-auto max-w-7xl space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h2 className="text-2xl font-semibold tracking-tight">รายรับ-รายจ่าย</h2>
+          <h2 className="text-2xl font-semibold tracking-tight">บัญชีบริษัท</h2>
           <p className="mt-1 text-sm text-muted">
-            แยกดูรายเดือน · กรองตามหมวดหมู่ได้ · ดึงยอดเงินเดือนและต้นทุนรถขุดอัตโนมัติ
+            รวมรายการทั้งหมดแยกตามหมวดหมู่และฝ่าย · ดึงยอดเงินเดือนและต้นทุนรถขุดอัตโนมัติ
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -1157,6 +1367,12 @@ export default function LedgerPage() {
               </>
             )}
           </Button>
+          <Link
+            to={`/company-ledger?month=${encodeURIComponent(monthKey)}`}
+            className="inline-flex min-h-11 items-center justify-center gap-2 rounded-DEFAULT border border-border bg-white px-3 text-sm font-medium text-ink transition-colors hover:bg-slate-50"
+          >
+            รายรับ-รายจ่าย
+          </Link>
           <Link
             to="/categories"
             className="inline-flex min-h-11 items-center justify-center gap-2 rounded-DEFAULT border border-border bg-white px-3 text-sm font-medium text-ink transition-colors hover:bg-slate-50"
@@ -1256,6 +1472,65 @@ export default function LedgerPage() {
           </div>
         </div>
 
+        <div className="flex flex-col gap-2 border-t border-slate-100 pt-3 sm:flex-row sm:items-center">
+          <div className="relative min-w-0 flex-1">
+            <Search
+              size={16}
+              aria-hidden
+              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted"
+            />
+            <input
+              id="ledger-search"
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              aria-label="ค้นหารายการ"
+              placeholder="ค้นหาชื่อรายการ สินค้า ราคา หรือผู้จ่าย เช่น ข้อต่อ PE, ปูน, 1,200..."
+              className="min-h-11 w-full rounded-DEFAULT border border-border bg-white pl-9 pr-9 text-base text-ink placeholder:text-muted focus:border-accent focus:outline-none sm:text-sm"
+            />
+            {searchQuery ? (
+              <button
+                type="button"
+                aria-label="ล้างคำค้นหา"
+                onClick={() => setSearchQuery('')}
+                className="absolute right-2 top-1/2 inline-flex h-7 w-7 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full text-muted transition-colors hover:bg-slate-100 hover:text-ink"
+              >
+                <X size={15} aria-hidden />
+              </button>
+            ) : null}
+          </div>
+          <div
+            role="group"
+            aria-label="ขอบเขตการค้นหา"
+            className="inline-flex shrink-0 self-start rounded-DEFAULT border border-border bg-slate-100/80 p-1 sm:self-auto"
+          >
+            <button
+              type="button"
+              aria-pressed={searchAllMonths}
+              onClick={() => setSearchAllMonths(true)}
+              className={`min-h-9 cursor-pointer rounded-sm px-3 text-xs font-medium transition-colors ${
+                searchAllMonths
+                  ? 'bg-accent text-white shadow-xs'
+                  : 'text-muted hover:text-ink'
+              }`}
+            >
+              ทุกเดือน
+            </button>
+            <button
+              type="button"
+              aria-pressed={!searchAllMonths}
+              onClick={() => setSearchAllMonths(false)}
+              className={`min-h-9 cursor-pointer rounded-sm px-3 text-xs font-medium transition-colors ${
+                !searchAllMonths
+                  ? 'bg-accent text-white shadow-xs'
+                  : 'text-muted hover:text-ink'
+              }`}
+            >
+              เฉพาะเดือนนี้
+            </button>
+          </div>
+        </div>
+
         {projectQuickFilterCategories.length > 0 ? (
           <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-3">
             <span className="mr-1 inline-flex items-center gap-1 text-xs font-medium text-amber-900">
@@ -1294,10 +1569,11 @@ export default function LedgerPage() {
         ) : null}
 
         <LedgerSummaryStrip
-          monthLabel={formatMonthLabel(monthKey)}
+          monthLabel={isCrossMonthSearch ? 'ทุกเดือน' : formatMonthLabel(monthKey)}
           filterCategoryName={filterCategoryId ? filterCategoryName : null}
           filterCategoryKind={filterCategoryKind}
           filterPayerLabel={filterPayerLabel || null}
+          searchQuery={trimmedSearch || null}
           count={categoryTotals.count}
           income={categoryTotals.income}
           expense={categoryTotals.expense}
@@ -1316,9 +1592,11 @@ export default function LedgerPage() {
           rows={filteredEntries}
           rowKey={(r) => r.id}
           emptyText={
-            filterCategoryId
-              ? `ยังไม่มีรายการในหมวด "${filterCategoryName}" เดือน${formatMonthLabel(monthKey)}`
-              : `ยังไม่มีรายรับ-รายจ่ายในเดือน${formatMonthLabel(monthKey)}`
+            trimmedSearch
+              ? `ไม่พบรายการที่ตรงกับ "${trimmedSearch}"${isCrossMonthSearch ? ' ในทุกเดือน' : ` ในเดือน${formatMonthLabel(monthKey)}`}`
+              : filterCategoryId
+                ? `ยังไม่มีรายการในหมวด "${filterCategoryName}" เดือน${formatMonthLabel(monthKey)}`
+                : `ยังไม่มีรายการบัญชีบริษัทในเดือน${formatMonthLabel(monthKey)}`
           }
         />
       )}

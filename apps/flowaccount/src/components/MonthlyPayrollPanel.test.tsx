@@ -165,4 +165,81 @@ describe('MonthlyPayrollPanel paying party (ฝ่ายที่ต้องจ
     await user.selectOptions(selectM3, 'cash');
     expect(onChangePaymentMethod).toHaveBeenCalledWith(EMPLOYEES[2], 'cash');
   });
+
+  it('renders inline จ่ายแล้ว checkbox per monthly employee and saves paid status via onSaveSummary', async () => {
+    const user = userEvent.setup();
+    const onSaveSummary = vi.fn().mockResolvedValue(undefined);
+    const summariesWithPaid: FaWorkPeriodSummary[] = [
+      { ...SUMMARIES[0], paid: true },
+      SUMMARIES[1],
+    ];
+
+    render(
+      <MonthlyPayrollPanel
+        monthKey="2026-10"
+        employees={EMPLOYEES}
+        summaries={summariesWithPaid}
+        advances={ADVANCES}
+        busy={false}
+        onSaveSummary={onSaveSummary}
+        onDeleteEmployee={vi.fn()}
+        onOpenSlip={vi.fn()}
+      />,
+    );
+
+    const paidM1 = screen.getByRole('checkbox', { name: 'จ่ายแล้ว สมชาย บริหาร' }) as HTMLInputElement;
+    const paidM2 = screen.getByRole('checkbox', { name: 'จ่ายแล้ว สุดา บัญชี' }) as HTMLInputElement;
+    expect(paidM1.checked).toBe(true);
+    expect(paidM2.checked).toBe(false);
+
+    await user.click(paidM2);
+    expect(onSaveSummary).toHaveBeenCalledWith(EMPLOYEES[1], { paid: true });
+  });
+
+  it('renders inline จ่ายตรง checkbox per monthly employee, shows badge when active, and saves directPaid meta', async () => {
+    const user = userEvent.setup();
+    const onSaveSummary = vi.fn().mockResolvedValue(undefined);
+    const summariesWithDirect: FaWorkPeriodSummary[] = [
+      {
+        ...SUMMARIES[0],
+        notes: serializeMonthlyPeriodMeta({
+          position: 'ผู้จัดการ',
+          positionAllowance: 5000,
+          otAmount: 0,
+          otherIncome: 0,
+          paidBy: 'A',
+          directPaid: true,
+          note: '',
+        }),
+      },
+      SUMMARIES[1],
+    ];
+
+    render(
+      <MonthlyPayrollPanel
+        monthKey="2026-10"
+        employees={EMPLOYEES}
+        summaries={summariesWithDirect}
+        advances={ADVANCES}
+        busy={false}
+        onSaveSummary={onSaveSummary}
+        onDeleteEmployee={vi.fn()}
+        onOpenSlip={vi.fn()}
+      />,
+    );
+
+    const directM1 = screen.getByRole('checkbox', { name: 'จ่ายตรง สมชาย บริหาร' }) as HTMLInputElement;
+    const directM2 = screen.getByRole('checkbox', { name: 'จ่ายตรง สุดา บัญชี' }) as HTMLInputElement;
+    expect(directM1.checked).toBe(true);
+    expect(directM2.checked).toBe(false);
+
+    await user.click(directM2);
+    expect(onSaveSummary).toHaveBeenCalledTimes(1);
+    const [savedEmp, patch] = onSaveSummary.mock.calls[0];
+    expect(savedEmp.id).toBe('emp-m2');
+    const savedMeta = parseMonthlyPeriodMeta(patch.notes);
+    expect(savedMeta.directPaid).toBe(true);
+    expect(savedMeta.position).toBe('บัญชี');
+    expect(savedMeta.paidBy).toBe('AB');
+  });
 });

@@ -1,5 +1,7 @@
 import { supabase } from '../lib/supabase';
-import type { FaSalaryAdvance } from '../types';
+import { fetchAllSupabaseRows } from '../lib/supabasePagination';
+import { normalizePaymentChannel } from '../lib/walletCalc';
+import type { FaSalaryAdvance, PaymentChannel } from '../types';
 import { newId } from '../types';
 
 const map = (row: any): FaSalaryAdvance => ({
@@ -9,19 +11,25 @@ const map = (row: any): FaSalaryAdvance => ({
   employeeName: row.employee_name || '',
   amount: Number(row.amount) || 0,
   notes: row.notes || '',
+  paymentChannel: normalizePaymentChannel(row.payment_channel),
   createdAt: row.created_at,
 });
 
 export async function listSalaryAdvances(opts?: {
   monthKey?: string;
 }): Promise<FaSalaryAdvance[]> {
-  let q = supabase.from('fa_salary_advances').select('*').order('advance_date', { ascending: false });
-  if (opts?.monthKey) {
-    q = q.gte('advance_date', `${opts.monthKey}-01`).lte('advance_date', `${opts.monthKey}-31`);
-  }
-  const { data, error } = await q;
-  if (error) throw new Error(error.message);
-  return (data || []).map(map);
+  const rows = await fetchAllSupabaseRows(() => {
+    let q = supabase
+      .from('fa_salary_advances')
+      .select('*')
+      .order('advance_date', { ascending: false })
+      .order('id', { ascending: true });
+    if (opts?.monthKey) {
+      q = q.gte('advance_date', `${opts.monthKey}-01`).lte('advance_date', `${opts.monthKey}-31`);
+    }
+    return q;
+  });
+  return rows.map(map);
 }
 
 export async function saveSalaryAdvance(input: {
@@ -31,9 +39,10 @@ export async function saveSalaryAdvance(input: {
   employeeName: string;
   amount: number;
   notes?: string;
+  paymentChannel?: PaymentChannel | null;
 }): Promise<FaSalaryAdvance> {
   const id = input.id || newId('adv');
-  const row = {
+  const row: Record<string, unknown> = {
     id,
     advance_date: input.advanceDate,
     employee_id: input.employeeId,
@@ -41,9 +50,25 @@ export async function saveSalaryAdvance(input: {
     amount: Number(input.amount) || 0,
     notes: (input.notes || '').trim(),
   };
+  if (input.paymentChannel !== undefined) {
+    row.payment_channel = normalizePaymentChannel(input.paymentChannel);
+  }
   const { data, error } = await supabase.from('fa_salary_advances').upsert(row).select('*').single();
   if (error) throw new Error(error.message);
   return map(data);
+}
+
+export async function updateSalaryAdvancePaymentChannel(
+  id: string,
+  paymentChannel: PaymentChannel,
+): Promise<void> {
+  const normalized = normalizePaymentChannel(paymentChannel);
+  if (!normalized) throw new Error('ช่องทางรับ-จ่ายไม่ถูกต้อง');
+  const { error } = await supabase
+    .from('fa_salary_advances')
+    .update({ payment_channel: normalized })
+    .eq('id', id);
+  if (error) throw new Error(error.message);
 }
 
 export async function deleteSalaryAdvance(id: string): Promise<void> {

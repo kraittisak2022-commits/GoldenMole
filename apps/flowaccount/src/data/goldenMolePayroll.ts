@@ -1,18 +1,19 @@
 import {
   buildGoldenMoleMonthSyncPlan,
-  GOLDENMOLE_SYNC_MIN_MONTH_KEY,
+  canSyncGoldenMolePayrollMonth,
   type GoldenMoleEmployeeRow,
   type GoldenMolePayrollTxRow,
   type GoldenMoleSyncMode,
   type GoldenMoleSyncStats,
 } from '../lib/goldenMolePayroll';
-import { isMonthKey } from '../lib/ledgerMonth';
 import { supabase } from '../lib/supabase';
 import { daysInMonth } from '../lib/workSchedule';
 import { listEmployees } from './employees';
 import { listSalaryAdvances } from './salaryAdvances';
 import { listWorkLogs } from './workLogs';
 import { listAllWorkPeriodSummaries, upsertWorkPeriodSummaries } from './workPeriodSummaries';
+
+export { canSyncGoldenMolePayrollMonth };
 
 const PAGE_SIZE = 1000;
 const BATCH_SIZE = 200;
@@ -31,10 +32,6 @@ export interface SyncGoldenMolePayrollResult {
   upsertedSummaryCount: number;
   upsertedAdvanceCount: number;
   createdEmployeeCount: number;
-}
-
-export function canSyncGoldenMolePayrollMonth(monthKey: string): boolean {
-  return isMonthKey(monthKey) && monthKey >= GOLDENMOLE_SYNC_MIN_MONTH_KEY;
 }
 
 function monthQueryBounds(monthKey: string): { lookbackStart: string; end: string } {

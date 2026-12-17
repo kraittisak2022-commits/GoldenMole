@@ -19,6 +19,7 @@ import { listGoldenMoleFuelRecords } from '../data/goldenMoleFuel';
 import { listLedgerEntries } from '../data/ledger';
 import { syncAccruedPayerReimbursements } from '../data/reimbursements';
 import { listSalaryAdvances } from '../data/salaryAdvances';
+import { listEmployeeSalaryReviews } from '../data/salaryReviews';
 import { listWorkLogs } from '../data/workLogs';
 import { listAllWorkPeriodSummaries } from '../data/workPeriodSummaries';
 import { getFleetLogMonth } from '../lib/fleetMeta';
@@ -43,6 +44,7 @@ import { buildPayrollLedgerEntries } from '../lib/payrollLedger';
 import type {
   FaCategory,
   FaEmployee,
+  FaEmployeeSalaryReview,
   FaFleetAsset,
   FaFleetLog,
   FaLedgerEntry,
@@ -52,6 +54,7 @@ import type {
 } from '../types';
 
 type ReportTab = 'total' | 'teams' | 'both';
+type ReportPrintOrientation = 'portrait' | 'landscape';
 
 function formatPrintTimestamp(now = new Date()): string {
   return new Intl.DateTimeFormat('th-TH', {
@@ -74,6 +77,7 @@ export default function ReportsPage() {
   );
   const [teamFilter, setTeamFilter] = useState<TeamReportFilter>('all');
   const [includeUnassigned, setIncludeUnassigned] = useState(false);
+  const [printOrientation, setPrintOrientation] = useState<ReportPrintOrientation>('portrait');
 
   const [ledger, setLedger] = useState<FaLedgerEntry[]>([]);
   const [categories, setCategories] = useState<FaCategory[]>([]);
@@ -83,6 +87,7 @@ export default function ReportsPage() {
   const [advances, setAdvances] = useState<FaSalaryAdvance[]>([]);
   const [fleetAssets, setFleetAssets] = useState<FaFleetAsset[]>([]);
   const [fleetLogs, setFleetLogs] = useState<FaFleetLog[]>([]);
+  const [salaryReviews, setSalaryReviews] = useState<FaEmployeeSalaryReview[]>([]);
   const [gmFuelRecords, setGmFuelRecords] = useState<GoldenMoleFuelRecord[]>([]);
   const [fuelSaleOverrides, setFuelSaleOverrides] = useState<Record<string, FuelSaleOverride>>({});
   const [loading, setLoading] = useState(true);
@@ -93,7 +98,7 @@ export default function ReportsPage() {
       setLoading(true);
       setError('');
       try {
-        const [led, cats, emps, wlogs, ps, advs, fAssets, flogs, saleOvs] =
+        const [led, cats, emps, wlogs, ps, advs, fAssets, flogs, saleOvs, sRevs] =
           await Promise.all([
             listLedgerEntries(),
             listCategories({ includeArchived: true }),
@@ -104,6 +109,7 @@ export default function ReportsPage() {
             listFleetAssets({ includeInactive: true }),
             listFleetLogs(),
             listFuelSaleOverrides().catch(() => ({} as Record<string, FuelSaleOverride>)),
+            listEmployeeSalaryReviews().catch(() => [] as FaEmployeeSalaryReview[]),
           ]);
         const syncRes = await syncAccruedPayerReimbursements({ categories: cats }).catch(
           () => null,
@@ -125,6 +131,7 @@ export default function ReportsPage() {
         setAdvances(advs);
         setFleetAssets(fAssets);
         setFleetLogs(flogs);
+        setSalaryReviews(sRevs);
         setFuelSaleOverrides(saleOvs);
 
         if (!isMonthKey(urlMonth)) {
@@ -132,6 +139,7 @@ export default function ReportsPage() {
             employees: emps,
             workLogs: wlogs,
             periodSummaries: ps,
+            salaryReviews: sRevs,
             categories: cats,
           });
           const allDates = [
@@ -155,6 +163,7 @@ export default function ReportsPage() {
       employees,
       workLogs,
       periodSummaries,
+      salaryReviews,
       categories,
     });
     const allDates = [
@@ -164,7 +173,7 @@ export default function ReportsPage() {
       ...fleetLogs.map((f) => `${getFleetLogMonth(f)}-01`),
     ];
     return collectMonthKeys(allDates, currentMonthKey());
-  }, [ledger, employees, workLogs, periodSummaries, categories, fleetLogs]);
+  }, [ledger, employees, workLogs, periodSummaries, salaryReviews, categories, fleetLogs]);
 
   useEffect(() => {
     if (!isGoldenMoleFuelSalesMonth(monthKey)) {
@@ -206,6 +215,7 @@ export default function ReportsPage() {
         workLogs,
         periodSummaries,
         advances,
+        salaryReviews,
         fleetAssets,
         fleetLogs,
         fuelSalesAmount: fuelSalesSummary?.totalAmount ?? 0,
@@ -219,6 +229,7 @@ export default function ReportsPage() {
       workLogs,
       periodSummaries,
       advances,
+      salaryReviews,
       fleetAssets,
       fleetLogs,
       fuelSalesSummary,
@@ -263,22 +274,66 @@ export default function ReportsPage() {
 
   const canGoNext =
     shiftMonth(monthKey, 1) <= currentMonthKey() || monthOptions.includes(shiftMonth(monthKey, 1));
+  const isLandscape = printOrientation === 'landscape';
+  const pageCss = isLandscape
+    ? '@media print { @page { size: A4 landscape; margin: 10mm; } }'
+    : '@media print { @page { size: A4 portrait; margin: 12mm; } }';
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6 print:max-w-none print:space-y-0">
+    <div
+      className={`mx-auto ${isLandscape ? 'max-w-7xl' : 'max-w-6xl'} space-y-6 print:max-w-none print:space-y-0`}
+    >
+      <style data-reports-page-size={printOrientation}>{pageCss}</style>
+
       <div className="flex flex-wrap items-end justify-between gap-4 print:hidden">
         <div>
           <h2 className="text-2xl font-semibold tracking-tight text-ink">
             รายงานประจำเดือน (สำหรับพิมพ์เก็บเข้าแฟ้ม)
           </h2>
           <p className="mt-1 text-sm text-muted">
-            จัดรูปแบบมาตรฐานกระดาษ A4 · คำนวณยอดตรงกับแดชบอร์ดและสมุดบัญชี 100% · รองรับสั่งพิมพ์หรือบันทึกเป็น PDF
+            จัดรูปแบบมาตรฐานกระดาษ A4 (เลือกพิมพ์ได้ทั้งแนวตั้งและแนวนอน) · คำนวณยอดตรงกับแดชบอร์ดและสมุดบัญชี 100%
           </p>
         </div>
-        <Button type="button" onClick={() => window.print()}>
-          <Printer size={16} aria-hidden />
-          พิมพ์รายงาน / บันทึก PDF
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <div
+            role="group"
+            aria-label="เลือกแนวกระดาษสำหรับพิมพ์"
+            className="inline-flex items-center rounded-lg border border-slate-300 bg-slate-100 p-0.5"
+          >
+            <button
+              type="button"
+              aria-pressed={!isLandscape}
+              onClick={() => setPrintOrientation('portrait')}
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+                !isLandscape ? 'bg-accent text-white shadow-sm' : 'text-slate-700 hover:text-ink'
+              }`}
+            >
+              <span
+                className="inline-block h-3.5 w-2.5 rounded-[2px] border-[1.5px] border-current"
+                aria-hidden
+              />
+              แนวตั้ง (A4)
+            </button>
+            <button
+              type="button"
+              aria-pressed={isLandscape}
+              onClick={() => setPrintOrientation('landscape')}
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+                isLandscape ? 'bg-accent text-white shadow-sm' : 'text-slate-700 hover:text-ink'
+              }`}
+            >
+              <span
+                className="inline-block h-2.5 w-3.5 rounded-[2px] border-[1.5px] border-current"
+                aria-hidden
+              />
+              แนวนอน (A4)
+            </button>
+          </div>
+          <Button type="button" onClick={() => window.print()}>
+            <Printer size={16} aria-hidden />
+            พิมพ์รายงาน / บันทึก PDF
+          </Button>
+        </div>
       </div>
 
       <Card className="space-y-4 p-4 print:hidden">
@@ -400,6 +455,7 @@ export default function ReportsPage() {
               report={reportData}
               printedAtLabel={printedAtLabel}
               printedBy={user?.displayName}
+              orientation={printOrientation}
             />
           ) : null}
 
@@ -411,6 +467,7 @@ export default function ReportsPage() {
               printedAtLabel={printedAtLabel}
               printedBy={user?.displayName}
               pageBreakBefore={reportTab === 'both'}
+              orientation={printOrientation}
             />
           ) : null}
         </div>

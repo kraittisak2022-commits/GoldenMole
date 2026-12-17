@@ -6,6 +6,7 @@ import {
   EMPLOYEE_TYPE_LABEL,
   LAND_DEAL_STATUS_LABEL,
   LEDGER_PAID_BY_LABEL,
+  WALLET_TRANSFER_DIRECTION_LABEL,
   formatMoney,
   type AuditModule,
   type AuditOperation,
@@ -19,6 +20,7 @@ import {
   type FaLandSaleInfo,
   type FaLedgerEntry,
   type FaReimbPayer,
+  type FaWalletTransfer,
 } from '../types';
 
 export const FA_AUDIT_MARKER = '\n__fa_audit__:';
@@ -88,8 +90,8 @@ export function formatBangkokTimestamp(input?: Date | string): string {
   const lookup = (type: Intl.DateTimeFormatPartTypes) =>
     parts.find((p) => p.type === type)?.value ?? '';
 
-  const day = Number(lookup('day')) || date.getDate();
-  const month = Number(lookup('month')) || date.getMonth() + 1;
+  const day = String(Number(lookup('day')) || date.getDate()).padStart(2, '0');
+  const month = String(Number(lookup('month')) || date.getMonth() + 1).padStart(2, '0');
   const yearCe = Number(lookup('year')) || date.getFullYear();
   const hour = lookup('hour').padStart(2, '0');
   const minute = lookup('minute').padStart(2, '0');
@@ -191,6 +193,25 @@ export function diffLedgerEntry(
   }
 
   return diffFields(specs);
+}
+
+export function diffWalletTransfer(
+  before: Partial<FaWalletTransfer> | null,
+  after: Partial<FaWalletTransfer>,
+): FaAuditDiffItem[] {
+  const formatDir = (v: unknown) => {
+    if (typeof v !== 'string' || !v) return '—';
+    return (
+      WALLET_TRANSFER_DIRECTION_LABEL[v as keyof typeof WALLET_TRANSFER_DIRECTION_LABEL] ?? v
+    );
+  };
+  return diffFields([
+    { label: 'วันที่', before: before?.transferDate, after: after.transferDate },
+    { label: 'ประเภทโอนย้าย', before: before?.direction, after: after.direction, format: formatDir },
+    { label: 'จำนวนเงิน (บาท)', before: before?.amount, after: after.amount },
+    { label: 'รายละเอียด', before: before?.description, after: after.description },
+    { label: 'หมายเหตุ', before: before?.note, after: after.note },
+  ]);
 }
 
 function formatLandArea(deal?: Partial<FaLandDeal> | null): string {

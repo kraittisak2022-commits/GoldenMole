@@ -650,4 +650,51 @@ describe('buildGoldenMoleFleetMonthSyncPlan', () => {
     expect(second.logIdsToDelete).toHaveLength(0);
     expect(second.stats.truckDayRecords).toBe(1);
   });
+
+  it('preserves manually adjusted GM-synced truck days (half-day or hourly breakdown) during auto-sync', () => {
+    const adjustedGmLog: FaFleetLog = {
+      id: `${GM_FLEET_LOG_ID_PREFIX}td-2026-11-05-fleet-truck-pgo`,
+      workDate: '2026-11-05',
+      assetId: 'fleet-truck-pgo',
+      driverName: encodeFleetLogMeta({
+        kind: 'truck_daily',
+        truckType: 'รถหกล้อ',
+        billingMode: 'hourly',
+        hours: 3,
+        hourlyRate: 375,
+        manualAdjusted: true,
+        note: 'รถเสีย ยางแตก',
+      }),
+      workDays: 0,
+      otAmount: 0,
+      incomeAmount: 0,
+      totalCost: 1125,
+      dailyRateSnapshot: 3000,
+      assetNameSnapshot: 'รถพี่โก',
+    };
+
+    const autoPlan = buildGoldenMoleFleetMonthSyncPlan({
+      monthKey: '2026-11',
+      gmVehicles: SAMPLE_GM_VEHICLES,
+      gmEmployees: SAMPLE_GM_EMPLOYEES,
+      faAssets: SAMPLE_FA_ASSETS,
+      faEmployees: SAMPLE_FA_EMPLOYEES,
+      transactions: [
+        {
+          id: 'tx-1',
+          date: '2026-11-05',
+          category: 'DailyLog',
+          sub_category: 'VehicleTrip',
+          vehicle_id: 'v_b1d95d22124175ac',
+          vehicle_name: 'รถดั๊มพี่โก',
+          per_car_trips: 20,
+        },
+      ],
+      existingFleetLogs: [adjustedGmLog],
+      mode: 'auto',
+    });
+
+    expect(autoPlan.logsToUpsert).toHaveLength(0);
+    expect(autoPlan.logIdsToDelete).toHaveLength(0);
+  });
 });

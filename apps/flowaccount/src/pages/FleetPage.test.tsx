@@ -10,6 +10,8 @@ import FleetPage from './FleetPage';
 const listFleetLogs = vi.fn<() => Promise<FaFleetLog[]>>();
 const upsertFleetLog = vi.fn();
 const listFleetAssets = vi.fn<() => Promise<FaFleetAsset[]>>();
+const saveFleetAsset = vi.fn();
+const setFleetAssetInactive = vi.fn();
 const listCategories = vi.fn<() => Promise<FaCategory[]>>();
 const listEmployees = vi.fn<() => Promise<FaEmployee[]>>();
 const listAllWorkPeriodSummaries = vi.fn<() => Promise<FaWorkPeriodSummary[]>>();
@@ -33,7 +35,8 @@ vi.mock('../data/fleetLogs', () => ({
 
 vi.mock('../data/fleetAssets', () => ({
   listFleetAssets: () => listFleetAssets(),
-  saveFleetAsset: vi.fn(),
+  saveFleetAsset: (...args: unknown[]) => saveFleetAsset(...args),
+  setFleetAssetInactive: (...args: unknown[]) => setFleetAssetInactive(...args),
 }));
 
 vi.mock('../data/categories', () => ({
@@ -46,6 +49,10 @@ vi.mock('../data/employees', () => ({
 
 vi.mock('../data/workPeriodSummaries', () => ({
   listAllWorkPeriodSummaries: () => listAllWorkPeriodSummaries(),
+}));
+
+vi.mock('../data/ledger', () => ({
+  listLedgerEntries: () => Promise.resolve([]),
 }));
 
 vi.mock('../data/goldenMoleFleet', async () => {
@@ -431,5 +438,100 @@ describe('FleetPage excavator monthly tab', () => {
     });
     expect(pgoCheckbox).not.toBeChecked();
     expect(screen.queryByText('จ่ายแล้ว')).not.toBeInTheDocument();
+  });
+
+  it('allows renaming a truck and hiding an inactive truck in months with 0 days while keeping it visible in past months with logs', async () => {
+    let assetsDb: FaFleetAsset[] = [
+      { id: 'fleet-truck-pgo', name: 'รถพี่โก', dailyRate: 3000, inactive: false },
+      { id: 'fleet-truck-oat', name: 'รถโอ๊ต', dailyRate: 3000, inactive: false },
+    ];
+    listFleetAssets.mockImplementation(async () => [...assetsDb]);
+    listFleetLogs.mockResolvedValue([
+      {
+        id: 'flog-td-2026-10-05-oat',
+        workDate: '2026-10-05',
+        assetId: 'fleet-truck-oat',
+        driverName: encodeFleetLogMeta({ kind: 'truck_daily', truckType: 'รถหกล้อ', paid: true }),
+        workDays: 1,
+        otAmount: 0,
+        incomeAmount: 0,
+        totalCost: 3000,
+        dailyRateSnapshot: 3000,
+        assetNameSnapshot: 'รถโอ๊ต',
+      },
+    ]);
+    saveFleetAsset.mockImplementation(async (input: { id?: string; name: string; dailyRate: number; inactive?: boolean }) => {
+      const updated: FaFleetAsset = {
+        id: input.id || 'fleet-new',
+        name: input.name,
+        dailyRate: input.dailyRate,
+        inactive: input.inactive ?? false,
+      };
+      assetsDb = assetsDb.map((a) => (a.id === updated.id ? updated : a));
+      return updated;
+    });
+    setFleetAssetInactive.mockImplementation(async (id: string, inactive: boolean) => {
+      assetsDb = assetsDb.map((a) => (a.id === id ? { ...a, inactive } : a));
+    });
+
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter initialEntries={['/fleet?month=2026-11']}>
+        <FleetPage />
+      </MemoryRouter>,
+    );
+
+    // Rename รถพี่โก -> รถพี่โก (ใหม่)
+    await user.click(await screen.findByRole('button', { name: 'แก้ไขข้อมูลรถ รถพี่โก' }));
+    const editDialog = screen.getByRole('dialog', { name: 'แก้ไขข้อมูลรถ · รถพี่โก' });
+    const nameInput = editDialog.querySelector('#et-name') as HTMLInputElement;
+    await user.clear(nameInput);
+    await user.type(nameInput, 'รถพี่โก (ใหม่)');
+    await user.click(screen.getByRole('button', { name: 'บันทึกการแก้ไข' }));
+
+    await waitFor(() => {
+      expect(saveFleetAsset).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'fleet-truck-pgo', name: 'รถพี่โก (ใหม่)', dailyRate: 3000 }),
+      );
+      expect(screen.getByRole('button', { name: 'แก้ไขข้อมูลรถ รถพี่โก (ใหม่)' })).toBeInTheDocument();
+    });
+
+    // Hide รถโอ๊ต (0 logs in Nov 2026 -> disappears from Nov table into hidden strip)
+    await user.click(screen.getByRole('button', { name: 'แก้ไขข้อมูลรถ รถโอ๊ต' }));
+    await user.click(screen.getByRole('button', { name: 'หยุดวิ่ง / ซ่อนรถคันนี้' }));
+
+    await waitFor(() => {
+      expect(setFleetAssetInactive).toHaveBeenCalledWith('fleet-truck-oat', true);
+      expect(screen.queryByRole('button', { name: 'แก้ไขข้อมูลรถ รถโอ๊ต' })).not.toBeInTheDocument();
+      expect(screen.getByText(/รถที่หยุดวิ่ง \/ ซ่อนไว้ \(1 คัน\)/)).toBeInTheDocument();
+    });
+
+    // Navigate back to Oct 2026 (where รถโอ๊ต has logs -> still visible with หยุดวิ่ง badge!)
+    await user.click(screen.getByRole('button', { name: 'เดือนก่อน' }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'แก้ไขข้อมูลรถ รถโอ๊ต' })).toBeInTheDocument();
+      expect(screen.getByText('หยุดวิ่ง')).toBeInTheDocument();
+    });
+  });
+
+  it('opens สลิปรถแม็คโคร tab directly from พิมพ์สลิปรวม button on the excavator tab', async () => {
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter initialEntries={['/fleet?month=2026-10&tab=excavators']}>
+        <FleetPage />
+      </MemoryRouter>,
+    );
+
+    const bundleBtn = await screen.findByRole('button', { name: /พิมพ์สลิปรวม/ });
+    await user.click(bundleBtn);
+
+    expect(screen.getByRole('tab', { name: 'สลิปรถแม็คโคร' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    expect(
+      screen.getByRole('article', { name: 'สลิปรวมค่าเช่ารถแม็คโครรายเดือน' }),
+    ).toBeInTheDocument();
+    expect(screen.getByText('3,800 บาท')).toBeInTheDocument();
   });
 });

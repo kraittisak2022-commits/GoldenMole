@@ -297,18 +297,19 @@ describe('attachRepaymentProof', () => {
     const result = await attachRepaymentProof({
       id: 'reimb-1',
       proofUrl: 'https://example.com/slip.jpg',
+      repaidDate: '2026-08-15',
     });
 
     expect(upsert).toHaveBeenCalled();
     const ledgerPayload = upsert.mock.calls[0][0];
-    expect(ledgerPayload.date).toBe('2026-07-24');
+    expect(ledgerPayload.date).toBe('2026-08-15');
     expect(ledgerPayload.description).toBe('ของใช้ทั่วไป');
     expect(ledgerPayload.source).toBe('reimbursement');
     expect(result.ledgerEntryId).toBe('led-new');
     expect(result.repaymentProofUrl).toBe('https://example.com/slip.jpg');
   });
 
-  it('marks cash repayment and posts ledger without a slip file', async () => {
+  it('marks cash repayment and posts ledger on local today date by default without a slip file', async () => {
     maybeSingle
       .mockResolvedValueOnce({
         data: {
@@ -327,8 +328,8 @@ describe('attachRepaymentProof', () => {
       .mockResolvedValueOnce({
         data: {
           id: 'led-cash',
-          date: '2026-08-10',
-          description: 'เบิกสำรองจ่าย: ค่าอาหาร (วิชัย ขยัน)',
+          date: '2026-08-15',
+          description: 'ค่าอาหาร',
           category_id: 'cat-food',
           entry_type: 'expense',
           quantity: 1,
@@ -355,22 +356,24 @@ describe('attachRepaymentProof', () => {
         error: null,
       });
 
+    const { localTodayIso } = await import('../lib/ledgerMonth');
     const { markReimbursementRepaid, CASH_REPAYMENT_MARKER } = await import('./reimbursements');
     const result = await markReimbursementRepaid({ id: 'reimb-2', method: 'cash' });
 
     expect(result.repaymentProofUrl).toBe(CASH_REPAYMENT_MARKER);
     expect(result.ledgerEntryId).toBe('led-cash');
     expect(upsert).toHaveBeenCalled();
+    expect(upsert.mock.calls[0][0].date).toBe(localTodayIso());
   });
 
-  it('does NOT create a duplicate ledger entry when ledgerEntryId is already linked', async () => {
+  it('does NOT create a duplicate ledger entry when ledgerEntryId is already linked, and updates linked ledger date to repaidDate for non-accrued payers', async () => {
     maybeSingle
       .mockResolvedValueOnce({
         data: {
           id: 'reimb-led-led-oct26-0001',
           date: '2026-10-01',
-          payer_id: 'payer-1',
-          payer_name: 'ก้อปปี้',
+          payer_id: 'payer-2',
+          payer_name: 'พี่เก๋',
           description: 'ลวดอลูมิเนียม',
           quantity: 1,
           amount: 200,
@@ -384,8 +387,8 @@ describe('attachRepaymentProof', () => {
         data: {
           id: 'reimb-led-led-oct26-0001',
           date: '2026-10-01',
-          payer_id: 'payer-1',
-          payer_name: 'ก้อปปี้',
+          payer_id: 'payer-2',
+          payer_name: 'พี่เก๋',
           description: 'ลวดอลูมิเนียม',
           quantity: 1,
           amount: 200,
@@ -393,7 +396,7 @@ describe('attachRepaymentProof', () => {
           approved_category_id: 'cat-oct-general',
           ledger_entry_id: 'led-oct26-0001',
           repayment_proof_url: 'cash',
-          repaid_at: '2026-11-28T00:00:00.000Z',
+          repaid_at: '2026-11-28T12:00:00+07:00',
         },
         error: null,
       });
@@ -402,11 +405,145 @@ describe('attachRepaymentProof', () => {
     const result = await markReimbursementRepaid({
       id: 'reimb-led-led-oct26-0001',
       method: 'cash',
+      repaidDate: '2026-11-28',
     });
 
     expect(result.ledgerEntryId).toBe('led-oct26-0001');
     // Must NOT insert/upsert into fa_ledger_entries when already linked!
     expect(upsert).not.toHaveBeenCalled();
+    // Non-accrued payer: update existing ledger entry date to match repayment date
+    expect(update).toHaveBeenCalledWith({ date: '2026-11-28' });
+    expect(updateEq).toHaveBeenCalledWith('id', 'led-oct26-0001');
+    expect(update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        repayment_proof_url: 'cash',
+        repaid_at: '2026-11-28T12:00:00+07:00',
+        ledger_entry_id: 'led-oct26-0001',
+      }),
+    );
+  });
+
+  it('preserves actual recorded date (claim.date) on fa_ledger_entries when marking พี่กั้ง or ก้อปปี้ claims repaid', async () => {
+    // 1. Already linked ledger entry for พี่กั้ง -> MUST NOT overwrite ledger date with repaidDate!
+    maybeSingle
+      .mockResolvedValueOnce({
+        data: {
+          id: 'reimb-led-led-gm-fuel-1',
+          date: '2026-11-12',
+          payer_id: 'payer-pkang',
+          payer_name: 'พี่กั้ง',
+          description: 'รับเข้าถังหลัก (เว็บหลัก) (ดีเซล)',
+          quantity: 8000,
+          amount: 316000,
+          status: 'approved',
+          approved_category_id: 'cat-fuel',
+          ledger_entry_id: 'led-gm-fuel-1',
+        },
+        error: null,
+      })
+      .mockResolvedValueOnce({
+        data: {
+          id: 'reimb-led-led-gm-fuel-1',
+          date: '2026-11-12',
+          payer_id: 'payer-pkang',
+          payer_name: 'พี่กั้ง',
+          description: 'รับเข้าถังหลัก (เว็บหลัก) (ดีเซล)',
+          quantity: 8000,
+          amount: 316000,
+          status: 'approved',
+          approved_category_id: 'cat-fuel',
+          ledger_entry_id: 'led-gm-fuel-1',
+          repayment_proof_url: 'transfer',
+          repaid_at: '2026-12-03T12:00:00+07:00',
+        },
+        error: null,
+      });
+
+    const { markReimbursementRepaid } = await import('./reimbursements');
+    const pkangRes = await markReimbursementRepaid({
+      id: 'reimb-led-led-gm-fuel-1',
+      method: 'transfer',
+      repaidDate: '2026-12-03',
+    });
+
+    expect(pkangRes.ledgerEntryId).toBe('led-gm-fuel-1');
+    expect(upsert).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalledWith({ date: '2026-12-03' });
+    expect(update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        repayment_proof_url: 'transfer',
+        repaid_at: expect.stringMatching(/^2026-12-03T/),
+        ledger_entry_id: 'led-gm-fuel-1',
+      }),
+    );
+
+    // 2. Unlinked approved claim for ก้อปปี้ -> creates ledger entry on claim.date (NOT repaidDate!)
+    maybeSingle.mockReset();
+    upsert.mockClear();
+    update.mockClear();
+    maybeSingle
+      .mockResolvedValueOnce({
+        data: {
+          id: 'reimb-goppy-1',
+          date: '2026-11-05',
+          payer_id: 'payer-goppy',
+          payer_name: 'ก้อปปี้',
+          description: 'น็อตสแตนเลส',
+          quantity: 2,
+          amount: 450,
+          status: 'approved',
+          approved_category_id: 'cat-oct-general',
+          ledger_entry_id: null,
+        },
+        error: null,
+      })
+      .mockResolvedValueOnce({
+        data: {
+          id: 'led-reimb-goppy-new',
+          date: '2026-11-05',
+          description: 'น็อตสแตนเลส',
+          category_id: 'cat-oct-general',
+          entry_type: 'expense',
+          quantity: 2,
+          amount: 450,
+          source: 'reimbursement',
+          source_id: 'reimb-goppy-1',
+        },
+        error: null,
+      })
+      .mockResolvedValueOnce({
+        data: {
+          id: 'reimb-goppy-1',
+          date: '2026-11-05',
+          payer_id: 'payer-goppy',
+          payer_name: 'ก้อปปี้',
+          description: 'น็อตสแตนเลส',
+          quantity: 2,
+          amount: 450,
+          status: 'approved',
+          approved_category_id: 'cat-oct-general',
+          ledger_entry_id: 'led-reimb-goppy-new',
+          repayment_proof_url: 'cash',
+          repaid_at: '2026-12-03T12:00:00+07:00',
+        },
+        error: null,
+      });
+
+    const goppyRes = await markReimbursementRepaid({
+      id: 'reimb-goppy-1',
+      method: 'cash',
+      repaidDate: '2026-12-03',
+    });
+
+    expect(goppyRes.ledgerEntryId).toBe('led-reimb-goppy-new');
+    expect(upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        date: '2026-11-05',
+        description: 'น็อตสแตนเลส',
+        source: 'reimbursement',
+        source_id: 'reimb-goppy-1',
+      }),
+    );
   });
 });
 
@@ -871,5 +1008,38 @@ describe('approveReimbursementsBatch and updateReimbursementCategory', () => {
     expect(isTransferWithoutSlipRepayment(result)).toBe(true);
     expect(isCashRepayment(result)).toBe(false);
     expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it('updates reimbursement description and syncs linked ledger entry description', async () => {
+    maybeSingle.mockResolvedValueOnce({
+      data: {
+        id: 'reimb-gsheet-1',
+        date: '2026-11-03',
+        payer_name: 'ก้อปปี้',
+        description: 'ใบตัดเหล็ก 14 นิ้ว',
+        quantity: 4,
+        amount: 340,
+        status: 'pending',
+        approved_category_id: null,
+        ledger_entry_id: 'led-reimb-reimb-gsheet-1',
+      },
+      error: null,
+    });
+
+    const { updateReimbursementDescription } = await import('./reimbursements');
+    const updated = await updateReimbursementDescription({
+      id: 'reimb-gsheet-1',
+      description: '  ใบตัดเหล็ก 14 นิ้ว  ',
+      ledgerEntryId: 'led-reimb-reimb-gsheet-1',
+    });
+
+    expect(updated.description).toBe('ใบตัดเหล็ก 14 นิ้ว');
+    expect(from).toHaveBeenCalledWith('fa_reimbursements');
+    expect(from).toHaveBeenCalledWith('fa_ledger_entries');
+    expect(update).toHaveBeenCalledWith({ description: 'ใบตัดเหล็ก 14 นิ้ว' });
+
+    await expect(
+      updateReimbursementDescription({ id: 'reimb-gsheet-1', description: '   ' }),
+    ).rejects.toThrow(/ชื่อรายการ/);
   });
 });

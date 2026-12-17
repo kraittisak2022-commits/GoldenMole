@@ -1,5 +1,13 @@
 import { supabase } from '../lib/supabase';
-import type { EntryType, FaLedgerEntry, LedgerPaidBy, LedgerSource } from '../types';
+import { fetchAllSupabaseRows } from '../lib/supabasePagination';
+import { normalizePaymentChannel } from '../lib/walletCalc';
+import type {
+  EntryType,
+  FaLedgerEntry,
+  LedgerPaidBy,
+  LedgerSource,
+  PaymentChannel,
+} from '../types';
 import { newId } from '../types';
 
 function normalizePaidBy(value: unknown): LedgerPaidBy | null {
@@ -16,6 +24,7 @@ const map = (row: any): FaLedgerEntry => ({
   quantity: Number(row.quantity) > 0 ? Number(row.quantity) : 1,
   amount: Number(row.amount) || 0,
   paidBy: normalizePaidBy(row.paid_by),
+  paymentChannel: normalizePaymentChannel(row.payment_channel),
   source: row.source || 'manual',
   sourceId: row.source_id,
   createdBy: row.created_by,
@@ -23,13 +32,15 @@ const map = (row: any): FaLedgerEntry => ({
 });
 
 export async function listLedgerEntries(): Promise<FaLedgerEntry[]> {
-  const { data, error } = await supabase
-    .from('fa_ledger_entries')
-    .select('*')
-    .order('date', { ascending: false })
-    .order('created_at', { ascending: false });
-  if (error) throw new Error(error.message);
-  return (data || []).map(map);
+  const rows = await fetchAllSupabaseRows(() =>
+    supabase
+      .from('fa_ledger_entries')
+      .select('*')
+      .order('date', { ascending: false })
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: true }),
+  );
+  return rows.map(map);
 }
 
 export async function saveLedgerEntry(input: {
@@ -41,13 +52,14 @@ export async function saveLedgerEntry(input: {
   quantity?: number;
   amount: number;
   paidBy?: LedgerPaidBy | null;
+  paymentChannel?: PaymentChannel | null;
   source?: LedgerSource;
   sourceId?: string | null;
   createdBy?: string | null;
 }): Promise<FaLedgerEntry> {
   const id = input.id || newId('led');
   const quantity = Number(input.quantity);
-  const row = {
+  const row: Record<string, unknown> = {
     id,
     date: input.date,
     description: input.description.trim(),
@@ -60,6 +72,9 @@ export async function saveLedgerEntry(input: {
     source_id: input.sourceId ?? null,
     created_by: input.createdBy ?? null,
   };
+  if (input.paymentChannel !== undefined) {
+    row.payment_channel = normalizePaymentChannel(input.paymentChannel);
+  }
   const { data, error } = await supabase.from('fa_ledger_entries').upsert(row).select('*').single();
   if (error) throw new Error(error.message);
   return map(data);
@@ -101,6 +116,32 @@ export async function updateLedgerEntryCategory(
   const { error } = await supabase
     .from('fa_ledger_entries')
     .update({ category_id: trimmed })
+    .eq('id', id);
+  if (error) throw new Error(error.message);
+}
+
+export async function updateLedgerEntryDescription(
+  id: string,
+  description: string,
+): Promise<void> {
+  const trimmed = description.trim();
+  if (!trimmed) throw new Error('กรุณาระบุชื่อรายการ');
+  const { error } = await supabase
+    .from('fa_ledger_entries')
+    .update({ description: trimmed })
+    .eq('id', id);
+  if (error) throw new Error(error.message);
+}
+
+export async function updateLedgerEntryPaymentChannel(
+  id: string,
+  paymentChannel: PaymentChannel,
+): Promise<void> {
+  const normalized = normalizePaymentChannel(paymentChannel);
+  if (!normalized) throw new Error('ช่องทางรับ-จ่ายไม่ถูกต้อง');
+  const { error } = await supabase
+    .from('fa_ledger_entries')
+    .update({ payment_channel: normalized })
     .eq('id', id);
   if (error) throw new Error(error.message);
 }

@@ -389,4 +389,50 @@ describe('domain meta & overviewCalc (zero-duplication accounting)', () => {
     expect(overview.payroll.monthly.totalEarnings).toBe(0);
     expect(overview.payroll.totalEarnings).toBe(1100);
   });
+
+  it('keeps night-guard pay in overview totals when a daily worker is removed from daytime work (excluded: true)', () => {
+    const overview = buildMonthlyOverview({
+      monthKey: '2026-12',
+      categories: [],
+      ledger: [],
+      employees: [
+        { id: 'e-na', name: 'พ่อนา', type: 'daily', basePay: 450, inactive: false },
+        { id: 'e-w2', name: 'ลุงหล้า', type: 'daily', basePay: 500, inactive: false },
+      ],
+      workLogs: [
+        { id: 'w1', workDate: '2026-12-02', employeeId: 'e-na', workDays: 1, amount: 450, otAmount: 0, notes: '' },
+        { id: 'w2', workDate: '2026-12-02', employeeId: 'e-w2', workDays: 1, amount: 500, otAmount: 0, notes: '' },
+      ],
+      periodSummaries: [
+        {
+          id: 'wps-p1-na',
+          periodKey: '2026-12:1-15',
+          employeeId: 'e-na',
+          paid: false,
+          specialAmount: 300,
+          advanceAmount: 0,
+          notes: serializeDailyPeriodMeta({
+            otHours: 2,
+            otRate: 100,
+            otAmount: 200,
+            nightCount: 15,
+            nightRate: 200,
+            nightAmount: 3000,
+            nightListed: true,
+            excluded: true,
+            note: '',
+          }),
+        },
+      ],
+      advances: [],
+      fleetAssets: [],
+      fleetLogs: [],
+    });
+
+    // e-na contributes 0 workDays and 3,000 night-guard only; e-w2 contributes 1 workDay and 500 wage
+    expect(overview.payroll.dailyP1.workDays).toBe(1);
+    expect(overview.payroll.dailyP1.totalEarnings).toBe(3500);
+    expect(overview.payroll.dailyP1.netPay).toBe(3500);
+    expect(overview.payroll.totalEarnings).toBe(3500);
+  });
 });

@@ -26,6 +26,7 @@ import {
   User,
   X,
 } from 'lucide-react';
+import ThaiDateInput from '../components/ui/ThaiDateInput';
 import {
   checkClaimDriveReady,
   uploadClaimReceiptToDrive,
@@ -818,14 +819,13 @@ export default function ClaimPage() {
                   <Calendar size={16} className="text-accent" aria-hidden />
                   วันที่จ่าย
                 </span>
-                <input
+                <ThaiDateInput
                   id="claim-date"
-                  type="date"
                   value={date}
                   disabled={saving}
                   onChange={(e) => setDate(e.target.value)}
                   required
-                  className="min-h-11 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2 text-base font-medium tabular-nums text-ink transition focus:border-accent focus:bg-white"
+                  className="min-h-11 w-44 rounded-xl border border-slate-200 bg-slate-50/70 pl-3 py-2 text-base font-medium tabular-nums text-ink transition focus:border-accent focus:bg-white"
                 />
               </label>
             </section>

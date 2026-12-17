@@ -7,7 +7,7 @@ import {
   LEDGER_PAID_BY_LABEL,
   type LedgerSource,
 } from '../../types';
-import { ReportHeaderBlock, ReportSignatureBlock } from './ReportHeaderBlock';
+import { ReportHeaderBlock } from './ReportHeaderBlock';
 
 const SOURCE_LABEL: Record<LedgerSource, string> = {
   manual: 'บันทึกบัญชี',
@@ -24,13 +24,18 @@ interface Props {
   report: MonthlyReportData;
   printedAtLabel: string;
   printedBy?: string;
+  orientation?: 'portrait' | 'landscape';
 }
 
-export default function TotalExpensesReportSheet({ report, printedAtLabel, printedBy }: Props) {
+export default function TotalExpensesReportSheet({
+  report,
+  printedAtLabel,
+  printedBy,
+  orientation = 'portrait',
+}: Props) {
   const {
     monthKey,
     overview,
-    ledgerReconciliation,
     payrollDetails,
     fleetDetails,
     fuelDetails,
@@ -41,22 +46,50 @@ export default function TotalExpensesReportSheet({ report, printedAtLabel, print
   const shareOfGrand = (amount: number) =>
     overview.grandTotal > 0 ? pct(amount / overview.grandTotal) : '0.0%';
 
+  const round2 = (n: number) => Math.round(n * 100) / 100;
+  const monthlyExcTotals = (() => {
+    let rental = 0;
+    let ownerAdvance = 0;
+    let driver = 0;
+    let otAmount = 0;
+    for (const m of fleetDetails.monthlyExcavators) {
+      rental += m.rentalTotal;
+      ownerAdvance += m.ownerAdvanceTotal;
+      driver += m.driverTotal;
+      otAmount += m.driverOtAmount;
+    }
+    const totalDeduction = round2(ownerAdvance + fleetDetails.partsDeduction);
+    const netRental = round2(rental - totalDeduction);
+    const totalCost = round2(netRental + driver + otAmount);
+    return {
+      rental: round2(rental),
+      totalDeduction,
+      netRental,
+      driver: round2(driver),
+      otAmount: round2(otAmount),
+      totalCost,
+    };
+  })();
+
   return (
     <article
       aria-label="รายงานรวมรายจ่ายทั้งหมดประจำเดือน"
-      className="report-sheet mx-auto max-w-[980px] rounded-lg border border-border bg-white p-6 text-ink shadow-sm sm:p-8 print:max-w-none print:rounded-none print:border-0 print:p-0 print:shadow-none"
+      className={[
+        'report-sheet mx-auto rounded-lg border border-border bg-white p-6 text-ink shadow-sm sm:p-8 print:max-w-none print:rounded-none print:border-0 print:p-0 print:shadow-none',
+        orientation === 'landscape' ? 'w-full max-w-none' : 'max-w-[980px]',
+      ].join(' ')}
     >
       <ReportHeaderBlock
         docCode="FA-REP-01"
         title="รายงานรวมรายจ่ายทั้งหมดประจำเดือน"
         subtitle="สรุปและแจกแจงรายละเอียดต้นทุนดำเนินงานครบทุกหมวด (คำนวณแบบไม่นับซ้ำ สำหรับเก็บเข้าแฟ้มบัญชี)"
-        periodLabel={`${monthLabel} (1 – ${overview.daysCount} ${monthLabel})`}
+        periodLabel={`1 – ${overview.daysCount} ${monthLabel}`}
         printedAtLabel={printedAtLabel}
         printedBy={printedBy}
       />
 
       {/* Executive Summary */}
-      <section className="mt-6 space-y-3">
+      <section className="mt-4 space-y-3 print:mt-3.5">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h3 className="text-sm font-bold uppercase tracking-wide text-ink">
             สรุปภาพรวมรายจ่ายดำเนินงานทั้งสิ้น 4 หมวดหลัก
@@ -164,28 +197,6 @@ export default function TotalExpensesReportSheet({ report, printedAtLabel, print
               </tr>
             </tfoot>
           </table>
-        </div>
-
-        {/* Ledger Reconciliation Box */}
-        <div className="print-avoid-break grid gap-3 rounded-md border border-border bg-slate-50 p-3 text-xs sm:grid-cols-3">
-          <div>
-            <p className="text-muted">รายรับในสมุดบัญชีประจำเดือน</p>
-            <p className="mt-0.5 text-sm font-semibold tabular-nums text-ink">
-              {formatMoney(ledgerReconciliation.incomeTotal)} บาท
-            </p>
-          </div>
-          <div>
-            <p className="text-muted">รายจ่ายที่บันทึกในสมุดบัญชี (รวมเงินเดือน/น้ำมัน)</p>
-            <p className="mt-0.5 text-sm font-semibold tabular-nums text-ink">
-              {formatMoney(ledgerReconciliation.expenseTotal)} บาท
-            </p>
-          </div>
-          <div>
-            <p className="text-muted">คงเหลือในสมุดบัญชีประจำเดือน (รับ − จ่าย)</p>
-            <p className="mt-0.5 text-sm font-semibold tabular-nums text-ink">
-              {formatMoney(ledgerReconciliation.netBalance)} บาท
-            </p>
-          </div>
         </div>
       </section>
 
@@ -386,6 +397,7 @@ export default function TotalExpensesReportSheet({ report, printedAtLabel, print
         </div>
 
         {fleetDetails.excavators.length === 0 &&
+        fleetDetails.partsDeduction === 0 &&
         fleetDetails.truckDailyRows.length === 0 &&
         fleetDetails.truckTripRows.length === 0 &&
         fleetDetails.generalFleetRows.length === 0 ? (
@@ -394,73 +406,272 @@ export default function TotalExpensesReportSheet({ report, printedAtLabel, print
           </p>
         ) : (
           <>
-            {fleetDetails.excavators.length > 0 ? (
-              <div className="space-y-1.5">
-                <h4 className="text-xs font-semibold text-muted">
-                  2.1 รถขุดแม็คโครรายคัน (ค่าเช่าเครื่องจักร + ค่าคนขับ + OT คนขับ)
-                </h4>
-                <div className="overflow-x-auto print:overflow-visible">
-                  <table className="min-w-full border border-border text-left text-xs">
-                    <thead className="border-b border-border bg-slate-50 font-semibold text-muted">
-                      <tr>
-                        <th className="w-10 px-2 py-1.5 text-center">#</th>
-                        <th className="px-2 py-1.5">เครื่องจักร / รุ่น</th>
-                        <th className="px-2 py-1.5">คนขับประจำรถ</th>
-                        <th className="px-2 py-1.5 text-right">วันทำงาน</th>
-                        <th className="px-2 py-1.5 text-right">ค่าเช่ารถ</th>
-                        <th className="px-2 py-1.5 text-right">ค่าคนขับ</th>
-                        <th className="px-2 py-1.5 text-right">OT คนขับ</th>
-                        <th className="px-2 py-1.5 text-right">รวมต้นทุนรถขุด</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {fleetDetails.excavators.map((m, idx) => (
-                        <tr key={m.asset.id} className="border-b border-border">
-                          <td className="px-2 py-1.5 text-center tabular-nums text-muted">
-                            {idx + 1}
-                          </td>
-                          <td className="px-2 py-1.5 font-medium">{m.asset.name}</td>
-                          <td className="px-2 py-1.5 text-muted">{m.driverName}</td>
-                          <td className="px-2 py-1.5 text-right tabular-nums">
-                            {formatMoney(m.workedDays)} วัน
-                          </td>
-                          <td className="px-2 py-1.5 text-right tabular-nums">
-                            {formatMoney(m.rentalTotal)}
-                          </td>
-                          <td className="px-2 py-1.5 text-right tabular-nums">
-                            {formatMoney(m.driverTotal)}
-                          </td>
-                          <td className="px-2 py-1.5 text-right tabular-nums">
-                            {formatMoney(m.driverOtAmount)}
-                            {m.driverOtHours > 0 ? ` (${formatMoney(m.driverOtHours)} ชม.)` : ''}
-                          </td>
-                          <td className="px-2 py-1.5 text-right font-medium tabular-nums">
-                            {formatMoney(m.overviewTotal)}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                    <tfoot>
-                      <tr className="bg-slate-100 font-semibold text-ink">
-                        <td className="px-2 py-1.5" colSpan={4}>
-                          รวมต้นทุนรถขุดแม็คโคร
-                        </td>
-                        <td className="px-2 py-1.5 text-right tabular-nums">
-                          {formatMoney(overview.fleet.excavator.rentalCost)}
-                        </td>
-                        <td className="px-2 py-1.5 text-right tabular-nums">
-                          {formatMoney(overview.fleet.excavator.refDriverWage)}
-                        </td>
-                        <td className="px-2 py-1.5 text-right tabular-nums">
-                          {formatMoney(overview.fleet.excavator.driverOtAmount)}
-                        </td>
-                        <td className="px-2 py-1.5 text-right tabular-nums">
-                          {formatMoney(overview.fleet.excavator.totalCost)}
-                        </td>
-                      </tr>
-                    </tfoot>
-                  </table>
-                </div>
+            {fleetDetails.excavators.length > 0 || fleetDetails.partsDeduction > 0 ? (
+              <div className="space-y-3">
+                {fleetDetails.monthlyExcavators.length > 0 || fleetDetails.partsDeduction > 0 ? (
+                  <div className="space-y-1.5">
+                    <h4 className="text-xs font-semibold text-muted">
+                      2.1 รถขุดแม็คโครรายเดือน — ท่าทราย ({fleetDetails.monthlyExcavators.length} คัน · ค่าเช่าสุทธิหลังหักอะไหล่ + ค่าคนขับ + OT)
+                    </h4>
+                    <div className="overflow-x-auto print:overflow-visible">
+                      <table
+                        aria-label="ตารางสรุปรถขุดแม็คโครรายเดือน (ท่าทราย)"
+                        className="min-w-full border border-border text-left text-xs"
+                      >
+                        <thead className="border-b border-border bg-slate-50 font-semibold text-muted">
+                          <tr>
+                            <th className="w-10 px-2 py-1.5 text-center">#</th>
+                            <th className="px-2 py-1.5">เครื่องจักร / รุ่น</th>
+                            <th className="px-2 py-1.5">คนขับประจำรถ</th>
+                            <th className="px-2 py-1.5 text-right">วันทำงาน</th>
+                            <th className="px-2 py-1.5 text-right">ค่าเช่ารถ</th>
+                            <th className="px-2 py-1.5 text-right text-amber-800">
+                              หักสำรองจ่าย/อะไหล่
+                            </th>
+                            <th className="px-2 py-1.5 text-right">ค่าเช่าสุทธิ</th>
+                            <th className="px-2 py-1.5 text-right">ค่าคนขับ</th>
+                            <th className="px-2 py-1.5 text-right">OT คนขับ</th>
+                            <th className="px-2 py-1.5 text-right">รวมต้นทุนรถขุด</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {fleetDetails.monthlyExcavators.map((m, idx) => (
+                            <tr key={m.asset.id} className="border-b border-border">
+                              <td className="px-2 py-1.5 text-center tabular-nums text-muted">
+                                {idx + 1}
+                              </td>
+                              <td className="px-2 py-1.5 font-medium">{m.asset.name}</td>
+                              <td className="px-2 py-1.5 text-muted">{m.driverName}</td>
+                              <td className="px-2 py-1.5 text-right tabular-nums">
+                                {formatMoney(m.workedDays)} วัน
+                              </td>
+                              <td className="px-2 py-1.5 text-right tabular-nums">
+                                {formatMoney(m.rentalTotal)}
+                              </td>
+                              <td className="px-2 py-1.5 text-right tabular-nums text-amber-800">
+                                {m.ownerAdvanceTotal > 0
+                                  ? `-${formatMoney(m.ownerAdvanceTotal)}`
+                                  : '0'}
+                              </td>
+                              <td className="px-2 py-1.5 text-right font-medium tabular-nums">
+                                {formatMoney(m.netRentalPayable)}
+                              </td>
+                              <td className="px-2 py-1.5 text-right tabular-nums">
+                                {formatMoney(m.driverTotal)}
+                              </td>
+                              <td className="px-2 py-1.5 text-right tabular-nums">
+                                {formatMoney(m.driverOtAmount)}
+                                {m.driverOtHours > 0
+                                  ? ` (${formatMoney(m.driverOtHours)} ชม.)`
+                                  : ''}
+                              </td>
+                              <td className="px-2 py-1.5 text-right font-medium tabular-nums">
+                                {formatMoney(m.overviewTotal)}
+                              </td>
+                            </tr>
+                          ))}
+                          <tr
+                            className={
+                              fleetDetails.partsDeduction > 0
+                                ? 'border-b border-amber-200 bg-amber-50/50 text-amber-950'
+                                : 'border-b border-border bg-amber-50/20 text-muted'
+                            }
+                          >
+                            <td className="px-2 py-1.5 font-medium" colSpan={5}>
+                              หัก อะไหล่รถแมคโคจากบัญชีบริษัท (รวม {fleetDetails.partsItems.length}{' '}
+                              รายการ)
+                            </td>
+                            <td className="px-2 py-1.5 text-right font-semibold tabular-nums text-amber-800">
+                              {fleetDetails.partsDeduction > 0
+                                ? `-${formatMoney(fleetDetails.partsDeduction)}`
+                                : '0'}
+                            </td>
+                            <td className="px-2 py-1.5 text-right font-semibold tabular-nums text-amber-900">
+                              {fleetDetails.partsDeduction > 0
+                                ? `-${formatMoney(fleetDetails.partsDeduction)}`
+                                : '0'}
+                            </td>
+                            <td className="px-2 py-1.5 text-right text-muted">—</td>
+                            <td className="px-2 py-1.5 text-right text-muted">—</td>
+                            <td className="px-2 py-1.5 text-right font-semibold tabular-nums text-amber-900">
+                              {fleetDetails.partsDeduction > 0
+                                ? `-${formatMoney(fleetDetails.partsDeduction)}`
+                                : '0'}
+                            </td>
+                          </tr>
+                        </tbody>
+                        <tfoot>
+                          <tr className="bg-slate-100 font-semibold text-ink">
+                            <td className="px-2 py-1.5" colSpan={4}>
+                              รวมรถขุดแม็คโครรายเดือน ({fleetDetails.monthlyExcavators.length} คัน)
+                            </td>
+                            <td className="px-2 py-1.5 text-right tabular-nums">
+                              {formatMoney(monthlyExcTotals.rental)}
+                            </td>
+                            <td className="px-2 py-1.5 text-right tabular-nums text-amber-800">
+                              {monthlyExcTotals.totalDeduction > 0
+                                ? `-${formatMoney(monthlyExcTotals.totalDeduction)}`
+                                : '0'}
+                            </td>
+                            <td className="px-2 py-1.5 text-right tabular-nums">
+                              {formatMoney(monthlyExcTotals.netRental)}
+                            </td>
+                            <td className="px-2 py-1.5 text-right tabular-nums">
+                              {formatMoney(monthlyExcTotals.driver)}
+                            </td>
+                            <td className="px-2 py-1.5 text-right tabular-nums">
+                              {formatMoney(monthlyExcTotals.otAmount)}
+                            </td>
+                            <td className="px-2 py-1.5 text-right tabular-nums">
+                              {formatMoney(monthlyExcTotals.totalCost)}
+                            </td>
+                          </tr>
+                        </tfoot>
+                      </table>
+                    </div>
+                  </div>
+                ) : null}
+
+                {fleetDetails.halfMonthExcavators.map((m) => (
+                  <div key={m.asset.id} className="space-y-1.5">
+                    <h4 className="text-xs font-semibold text-muted">
+                      สรุปตัดรอบครึ่งเดือน · {m.asset.name} (คนขับ: {m.driverName})
+                    </h4>
+                    <div className="overflow-x-auto print:overflow-visible">
+                      <table
+                        aria-label={`ตารางสรุปตัดรอบครึ่งเดือน ${m.asset.name}`}
+                        className="min-w-full border border-border text-left text-xs"
+                      >
+                        <thead className="border-b border-border bg-slate-50 font-semibold text-muted">
+                          <tr>
+                            <th className="px-2 py-1.5">รอบตัดบัญชี</th>
+                            <th className="px-2 py-1.5 text-right">วันทำงาน</th>
+                            <th className="px-2 py-1.5 text-right">ค่าเช่ารถ</th>
+                            <th className="px-2 py-1.5 text-right text-amber-800">หักสำรองจ่าย</th>
+                            <th className="px-2 py-1.5 text-right">ค่าเช่าสุทธิ</th>
+                            <th className="px-2 py-1.5 text-right">ค่าคนขับ</th>
+                            <th className="px-2 py-1.5 text-right">OT คนขับ</th>
+                            <th className="px-2 py-1.5 text-right">รวมต้นทุนรถขุด</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <tr className="border-b border-border">
+                            <td className="px-2 py-1.5 font-medium">
+                              งวดที่ 1 (วันที่ 1–15 {monthLabel})
+                            </td>
+                            <td className="px-2 py-1.5 text-right tabular-nums">
+                              {formatMoney(m.p1.workedDays)} วัน
+                            </td>
+                            <td className="px-2 py-1.5 text-right tabular-nums">
+                              {formatMoney(m.p1.rentalTotal)}
+                            </td>
+                            <td className="px-2 py-1.5 text-right tabular-nums text-amber-800">
+                              {m.p1.ownerAdvanceTotal > 0
+                                ? `-${formatMoney(m.p1.ownerAdvanceTotal)}`
+                                : '0'}
+                            </td>
+                            <td className="px-2 py-1.5 text-right font-medium tabular-nums">
+                              {formatMoney(m.p1.netRentalPayable)}
+                            </td>
+                            <td className="px-2 py-1.5 text-right tabular-nums">
+                              {formatMoney(m.p1.driverTotal)}
+                            </td>
+                            <td className="px-2 py-1.5 text-right tabular-nums">
+                              {formatMoney(m.p1.driverOtAmount)}
+                              {m.p1.driverOtHours > 0
+                                ? ` (${formatMoney(m.p1.driverOtHours)} ชม.)`
+                                : ''}
+                            </td>
+                            <td className="px-2 py-1.5 text-right font-medium tabular-nums">
+                              {formatMoney(m.p1.combinedTotal)}
+                            </td>
+                          </tr>
+                          <tr className="border-b border-border">
+                            <td className="px-2 py-1.5 font-medium">
+                              งวดที่ 2 (วันที่ 16–{overview.daysCount} {monthLabel})
+                            </td>
+                            <td className="px-2 py-1.5 text-right tabular-nums">
+                              {formatMoney(m.p2.workedDays)} วัน
+                            </td>
+                            <td className="px-2 py-1.5 text-right tabular-nums">
+                              {formatMoney(m.p2.rentalTotal)}
+                            </td>
+                            <td className="px-2 py-1.5 text-right tabular-nums text-amber-800">
+                              {m.p2.ownerAdvanceTotal > 0
+                                ? `-${formatMoney(m.p2.ownerAdvanceTotal)}`
+                                : '0'}
+                            </td>
+                            <td className="px-2 py-1.5 text-right font-medium tabular-nums">
+                              {formatMoney(m.p2.netRentalPayable)}
+                            </td>
+                            <td className="px-2 py-1.5 text-right tabular-nums">
+                              {formatMoney(m.p2.driverTotal)}
+                            </td>
+                            <td className="px-2 py-1.5 text-right tabular-nums">
+                              {formatMoney(m.p2.driverOtAmount)}
+                              {m.p2.driverOtHours > 0
+                                ? ` (${formatMoney(m.p2.driverOtHours)} ชม.)`
+                                : ''}
+                            </td>
+                            <td className="px-2 py-1.5 text-right font-medium tabular-nums">
+                              {formatMoney(m.p2.combinedTotal)}
+                            </td>
+                          </tr>
+                        </tbody>
+                        <tfoot>
+                          <tr className="bg-slate-100 font-semibold text-ink">
+                            <td className="px-2 py-1.5">รวมทั้งเดือน ({m.asset.name})</td>
+                            <td className="px-2 py-1.5 text-right tabular-nums">
+                              {formatMoney(m.workedDays)} วัน
+                            </td>
+                            <td className="px-2 py-1.5 text-right tabular-nums">
+                              {formatMoney(m.rentalTotal)}
+                            </td>
+                            <td className="px-2 py-1.5 text-right tabular-nums text-amber-800">
+                              {m.ownerAdvanceTotal > 0
+                                ? `-${formatMoney(m.ownerAdvanceTotal)}`
+                                : '0'}
+                            </td>
+                            <td className="px-2 py-1.5 text-right tabular-nums">
+                              {formatMoney(m.netRentalPayable)}
+                            </td>
+                            <td className="px-2 py-1.5 text-right tabular-nums">
+                              {formatMoney(m.driverTotal)}
+                            </td>
+                            <td className="px-2 py-1.5 text-right tabular-nums">
+                              {formatMoney(m.driverOtAmount)}
+                            </td>
+                            <td className="px-2 py-1.5 text-right tabular-nums">
+                              {formatMoney(m.overviewTotal)}
+                            </td>
+                          </tr>
+                        </tfoot>
+                      </table>
+                    </div>
+                  </div>
+                ))}
+
+                {fleetDetails.halfMonthExcavators.length > 0 ? (
+                  <div className="flex flex-wrap items-baseline justify-between gap-2 rounded-md border border-border bg-slate-50 px-3 py-2 text-xs">
+                    <span className="font-semibold text-ink">
+                      รวมต้นทุนรถขุดแม็คโครทั้งสิ้น ({overview.fleet.excavator.machineCount} คัน)
+                    </span>
+                    <span className="font-semibold tabular-nums text-ink">
+                      ค่าเช่าสุทธิ {formatMoney(overview.fleet.excavator.netRentalPayable)} + ค่าคนขับ{' '}
+                      {formatMoney(overview.fleet.excavator.refDriverWage)} + OT{' '}
+                      {formatMoney(overview.fleet.excavator.driverOtAmount)} ={' '}
+                      {formatMoney(overview.fleet.excavator.totalCost)} บาท
+                    </span>
+                  </div>
+                ) : null}
+
+                {overview.fleet.excavator.totalDeduction > 0 ? (
+                  <p className="text-xs text-muted">
+                    * ยอดหักอะไหล่รถแมคโคและสำรองจ่ายเจ้าของรถ (
+                    {formatMoney(overview.fleet.excavator.totalDeduction)} บาท)
+                    บันทึกเป็นรายจ่ายจริงไว้ในหมวดที่ 4 (ค่าใช้จ่ายทั่วไป) แล้ว จึงนำมาหักออกจากค่าเช่ารถขุดเพื่อไม่ให้นับรายจ่ายซ้ำ
+                  </p>
+                ) : null}
                 {overview.fleet.excavator.refDriverWage > 0 ? (
                   <p className="text-xs text-muted">
                     * หมายเหตุ: ค่าแรงคนขับรถแม็คโคร ({formatMoney(overview.fleet.excavator.refDriverWage)} บาท) นับรวมอยู่ในหมวดเครื่องจักรนี้แล้ว และไม่นับรวมในหมวดที่ 1 (ค่าแรงคนงานรายวัน)
@@ -882,12 +1093,6 @@ export default function TotalExpensesReportSheet({ report, printedAtLabel, print
           </>
         )}
       </section>
-
-      <ReportSignatureBlock
-        leftRole="ผู้จัดทำรายงาน"
-        middleRole="ผู้ตรวจสอบบัญชี"
-        rightRole="ผู้อนุมัติ"
-      />
     </article>
   );
 }

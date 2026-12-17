@@ -21,13 +21,14 @@ export async function saveFleetAsset(input: {
   id?: string;
   name: string;
   dailyRate: number;
+  inactive?: boolean;
 }): Promise<FaFleetAsset> {
   const id = input.id || newId('fleet');
   const row = {
     id,
     name: input.name.trim(),
     daily_rate: Number(input.dailyRate) || 0,
-    inactive: false,
+    inactive: input.inactive ?? false,
   };
   const { data, error } = await supabase.from('fa_fleet_assets').upsert(row).select('*').single();
   if (error) throw new Error(error.message);

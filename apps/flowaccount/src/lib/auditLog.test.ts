@@ -15,9 +15,9 @@ import {
 import type { FaCategory, FaLandDeal, FaLedgerEntry } from '../types';
 
 describe('auditLog pure helpers', () => {
-  it('formats timestamps in Asia/Bangkok Buddhist Era (D/M/BBBB HH:mm:ss)', () => {
+  it('formats timestamps in Asia/Bangkok Buddhist Era (dd/mm/yyyy HH:mm:ss)', () => {
     const label = formatBangkokTimestamp('2026-12-02T00:30:05.000Z');
-    expect(label).toBe('2/12/2569 07:30:05');
+    expect(label).toBe('02/12/2569 07:30:05');
   });
 
   it('diffFields returns only fields whose formatted values actually changed', () => {

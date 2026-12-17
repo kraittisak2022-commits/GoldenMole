@@ -11,10 +11,14 @@ import {
 import { buildMonthlyOverview } from './overviewCalc';
 import {
   buildPayrollLedgerEntries,
+  buildPayrollLedgerWithChannelSplits,
   buildPayrollPaidBySummaryUpdates,
+  buildSalaryAdvanceLedgerEntries,
   isDerivedPayrollEntry,
+  isDerivedSalaryAdvanceEntry,
   mergeLedgerWithPayroll,
   parsePayrollLedgerSourceId,
+  parseSalaryAdvanceLedgerSourceId,
   resolveSalaryCategoryId,
   SALARY_CATEGORY_ID,
 } from './payrollLedger';
@@ -145,7 +149,7 @@ describe('payrollLedger', () => {
     });
     expect(p1.description).toContain('งวดที่ 1');
     expect(p1.description).toContain('1 คน');
-    expect(p1.description).toContain('1.5 วัน');
+    expect(p1.description).not.toContain('วัน)');
     expect(isDerivedPayrollEntry(p1)).toBe(true);
 
     // P2: daily worker emp-w1 only (500 + 500 = 1000, 1 person, 2 days) — emp-d1 (daily_driver) excluded!
@@ -773,5 +777,1010 @@ describe('payrollLedger', () => {
       periodSummaries,
     });
     expect(monthlyUpdates).toHaveLength(0);
+  });
+
+  it('includes only paid employees when paidOnly is true (ignoring unpaid daily & monthly rows)', () => {
+    const testEmployees: FaEmployee[] = [
+      ...employees,
+      { id: 'emp-w2', name: 'มานะ คนงาน', type: 'daily', basePay: 600, inactive: false },
+    ];
+    const workLogs: FaWorkLog[] = [
+      { id: 'wl-1', workDate: '2026-10-05', employeeId: 'emp-w1', workDays: 1, amount: 500, otAmount: 0, notes: '' },
+      { id: 'wl-2', workDate: '2026-10-05', employeeId: 'emp-w2', workDays: 1, amount: 600, otAmount: 0, notes: '' },
+    ];
+    const periodSummaries: FaWorkPeriodSummary[] = [
+      {
+        id: 'wps-w1',
+        periodKey: '2026-10:1-15',
+        employeeId: 'emp-w1',
+        paid: true,
+        specialAmount: 0,
+        advanceAmount: 0,
+        notes: '',
+      },
+      {
+        id: 'wps-w2',
+        periodKey: '2026-10:1-15',
+        employeeId: 'emp-w2',
+        paid: false,
+        specialAmount: 0,
+        advanceAmount: 0,
+        notes: '',
+      },
+      {
+        id: 'wps-m1',
+        periodKey: '2026-10:monthly',
+        employeeId: 'emp-m1',
+        paid: false,
+        specialAmount: 0,
+        advanceAmount: 0,
+        notes: '',
+      },
+      {
+        id: 'wps-m2',
+        periodKey: '2026-10:monthly',
+        employeeId: 'emp-m2',
+        paid: true,
+        specialAmount: 0,
+        advanceAmount: 0,
+        notes: '',
+      },
+    ];
+
+    const paidEntries = buildPayrollLedgerEntries({
+      employees: testEmployees,
+      workLogs,
+      periodSummaries,
+      categories,
+      paidOnly: true,
+    });
+
+    // Only emp-w1 (500) from daily P1 and emp-m2 (18,000) from monthly are included
+    const dailyP1 = paidEntries.find((e) => e.sourceId === 'payroll-live:2026-10:1-15');
+    expect(dailyP1).toMatchObject({ amount: 500, quantity: 1 });
+    const monthly = paidEntries.find((e) => e.sourceId === 'payroll-live:2026-10:monthly');
+    expect(monthly).toMatchObject({ amount: 18000, quantity: 1 });
+  });
+
+  it('dates 1-15 on the 16th and 16-end / monthly on the 1st of next month when dateMode is payment_date', () => {
+    const workLogs: FaWorkLog[] = [
+      { id: 'nv-1', workDate: '2026-11-05', employeeId: 'emp-w1', workDays: 1, amount: 500, otAmount: 0, notes: '' },
+      { id: 'nv-2', workDate: '2026-11-20', employeeId: 'emp-w1', workDays: 2, amount: 1000, otAmount: 0, notes: '' },
+    ];
+    const periodSummaries: FaWorkPeriodSummary[] = [
+      {
+        id: 'wps-nv-p1',
+        periodKey: '2026-11:1-15',
+        employeeId: 'emp-w1',
+        paid: true,
+        specialAmount: 0,
+        advanceAmount: 0,
+        notes: '',
+      },
+      {
+        id: 'wps-nv-p2',
+        periodKey: '2026-11:16-end',
+        employeeId: 'emp-w1',
+        paid: true,
+        specialAmount: 0,
+        advanceAmount: 0,
+        notes: '',
+      },
+      {
+        id: 'wps-nv-m',
+        periodKey: '2026-11:monthly',
+        employeeId: 'emp-m1',
+        paid: true,
+        specialAmount: 0,
+        advanceAmount: 0,
+        notes: serializeMonthlyPeriodMeta({
+          position: 'ผู้จัดการ',
+          positionAllowance: 0,
+          otAmount: 0,
+          otherIncome: 0,
+          paidBy: 'A',
+          note: '',
+        }),
+      },
+    ];
+
+    const paymentEntries = buildPayrollLedgerEntries({
+      employees,
+      workLogs,
+      periodSummaries,
+      categories,
+      paidOnly: true,
+      dateMode: 'payment_date',
+    });
+
+    const p1 = paymentEntries.find((e) => e.sourceId === 'payroll-live:2026-11:1-15')!;
+    const p2 = paymentEntries.find((e) => e.sourceId === 'payroll-live:2026-11:16-end')!;
+    const monthly = paymentEntries.find((e) => e.sourceId === 'payroll-live:2026-11:monthly:A')!;
+
+    expect(p1.date).toBe('2026-11-16');
+    expect(p1.description).toContain('1–15/11/69');
+
+    expect(p2.date).toBe('2026-12-01');
+    expect(p2.description).toContain('16–30/11/69');
+
+    expect(monthly.date).toBe('2026-12-01');
+    expect(monthly.description).toContain('1–30/11/69');
+  });
+
+  it('omits directPaid monthly employees from cashbook when excludeDirectPaid is true while keeping full cost in company books', () => {
+    const employees: FaEmployee[] = [
+      { id: 'emp-joe', name: 'น้องโจว์', type: 'monthly', basePay: 12000, inactive: false },
+      { id: 'emp-kae', name: 'พี่เก๋', type: 'monthly', basePay: 30000, inactive: false },
+    ];
+    const categories: FaCategory[] = [
+      { id: 'cat-salary', name: 'เงินเดือน', kind: 'expense', archived: false, sortOrder: 10 },
+    ];
+    const periodSummaries: FaWorkPeriodSummary[] = [
+      {
+        id: 'wps-joe',
+        periodKey: '2026-10:monthly',
+        employeeId: 'emp-joe',
+        paid: true,
+        specialAmount: 0,
+        advanceAmount: 0,
+        notes: serializeMonthlyPeriodMeta({
+          position: 'ผู้ช่วยผู้จัดการ',
+          positionAllowance: 0,
+          otAmount: 0,
+          otherIncome: 0,
+          paidBy: 'A',
+          note: '',
+        }),
+      },
+      {
+        id: 'wps-kae',
+        periodKey: '2026-10:monthly',
+        employeeId: 'emp-kae',
+        paid: true,
+        specialAmount: 0,
+        advanceAmount: 0,
+        notes: serializeMonthlyPeriodMeta({
+          position: 'เจ้าหน้าที่ธุรการและประสานงาน',
+          positionAllowance: 0,
+          otAmount: 0,
+          otherIncome: 0,
+          paidBy: 'A',
+          directPaid: true,
+          note: '',
+        }),
+      },
+    ];
+
+    // Company books (/ledger, default excludeDirectPaid=false): keeps full cost of both employees (42,000)
+    const fullEntries = buildPayrollLedgerEntries({
+      employees,
+      workLogs: [],
+      periodSummaries,
+      categories,
+    });
+    expect(fullEntries).toHaveLength(1);
+    expect(fullEntries[0].amount).toBe(42000);
+    expect(fullEntries[0].description).toContain('2 คน (น้องโจว์, พี่เก๋)');
+
+    // Cashbook (/company-ledger, excludeDirectPaid=true): includes ONLY น้องโจว์ (12,000), omits direct-paid พี่เก๋
+    const cashbookEntries = buildPayrollLedgerEntries({
+      employees,
+      workLogs: [],
+      periodSummaries,
+      categories,
+      paidOnly: true,
+      excludeDirectPaid: true,
+      dateMode: 'payment_date',
+    });
+    expect(cashbookEntries).toHaveLength(1);
+    expect(cashbookEntries[0].date).toBe('2026-11-01');
+    expect(cashbookEntries[0].amount).toBe(12000);
+    expect(cashbookEntries[0].description).toBe(
+      'เงินเดือนพนักงานประจำรายเดือน (1–31/10/69) (ฝ่าย A) · 1 คน (น้องโจว์)',
+    );
+  });
+
+  it('includes salary advances on advanceDate and deducts them from paid payroll so total cash outflow never double-counts', () => {
+    const testEmployees: FaEmployee[] = [
+      { id: 'emp-w11', name: 'พี่ฝรั่ง', type: 'daily', basePay: 500, inactive: false },
+      { id: 'emp-d02', name: 'นุ', type: 'daily_driver', basePay: 650, inactive: false },
+      { id: 'emp-m03', name: 'พี่เยม', type: 'monthly', basePay: 23000, inactive: false },
+    ];
+    const workLogs: FaWorkLog[] = [
+      { id: 'w1', workDate: '2026-11-16', employeeId: 'emp-w11', workDays: 1, amount: 5000, otAmount: 0, notes: '' },
+    ];
+    const periodSummaries: FaWorkPeriodSummary[] = [
+      {
+        id: 'sum-w11',
+        periodKey: '2026-11:16-end',
+        employeeId: 'emp-w11',
+        paid: true,
+        specialAmount: 0,
+        advanceAmount: 0,
+        notes: serializeDailyPeriodMeta({
+          otHours: 0,
+          otRate: 100,
+          otAmount: 0,
+          nightCount: 0,
+          nightRate: 200,
+          nightAmount: 0,
+          paidBy: 'AB',
+          paymentMethod: 'cash',
+          note: '',
+        }),
+      },
+      {
+        id: 'sum-m03',
+        periodKey: '2026-11:monthly',
+        employeeId: 'emp-m03',
+        paid: true,
+        specialAmount: 0,
+        advanceAmount: 0,
+        notes: serializeMonthlyPeriodMeta({
+          position: 'ผู้จัดการ',
+          positionAllowance: 0,
+          otAmount: 0,
+          otherIncome: 0,
+          paidBy: 'AB',
+          paymentMethod: 'transfer',
+          note: '',
+        }),
+      },
+    ];
+    const salaryAdvances = [
+      {
+        id: 'adv-nov-m03',
+        advanceDate: '2026-11-10',
+        employeeId: 'emp-m03',
+        employeeName: 'พี่เยม',
+        amount: 11500,
+        notes: 'หักเบิกล่วงหน้า · พี่เยม',
+      },
+      {
+        id: 'adv-nov-w11',
+        advanceDate: '2026-11-22',
+        employeeId: 'emp-w11',
+        employeeName: 'พี่ฝรั่ง',
+        amount: 2000,
+        notes: 'คำขอเบิกเงิน · เงินสด',
+      },
+      {
+        id: 'adv-dec-d02',
+        advanceDate: '2026-12-01',
+        employeeId: 'emp-d02',
+        employeeName: 'นุ',
+        amount: 3000,
+        notes: '',
+      },
+    ];
+
+    const standaloneAdvances = buildSalaryAdvanceLedgerEntries({
+      advances: salaryAdvances,
+      employees: testEmployees,
+      categories,
+    });
+    expect(standaloneAdvances).toHaveLength(3);
+    expect(isDerivedSalaryAdvanceEntry(standaloneAdvances[0])).toBe(true);
+    expect(parseSalaryAdvanceLedgerSourceId(standaloneAdvances[2].sourceId)).toEqual({
+      advanceId: 'adv-dec-d02',
+      employeeId: 'emp-d02',
+      monthKey: '2026-12',
+    });
+    expect(standaloneAdvances[1].paymentChannel).toBe('cash'); // inferred from 'เงินสด' in notes
+    expect(standaloneAdvances[2].description).toBe('เบิกล่วงหน้า · นุ');
+
+    const { entries, channelSplits } = buildPayrollLedgerWithChannelSplits({
+      employees: testEmployees,
+      workLogs,
+      periodSummaries,
+      salaryAdvances,
+      categories,
+      paidOnly: true,
+      excludeDirectPaid: true,
+      deductAdvances: true,
+      includeAdvances: true,
+      dateMode: 'payment_date',
+    });
+
+    // Monthly payout on 2026-12-01 for พี่เยม = 23,000 - 11,500 = 11,500 (not 23,000!)
+    const monthlyRow = entries.find((e) => e.id === 'payroll-live-2026-11-monthly-AB')!;
+    expect(monthlyRow.date).toBe('2026-12-01');
+    expect(monthlyRow.amount).toBe(11500);
+    expect(channelSplits.get(monthlyRow.id)).toEqual({
+      cashAmount: 0,
+      bankAmount: 11500,
+      cashCount: 0,
+      bankCount: 1,
+    });
+
+    // Daily payout on 2026-12-01 for พี่ฝรั่ง = 5,000 - 2,000 = 3,000 (not 5,000!)
+    const dailyRow = entries.find((e) => e.id === 'payroll-live-2026-11-16-end-AB')!;
+    expect(dailyRow.date).toBe('2026-12-01');
+    expect(dailyRow.amount).toBe(3000);
+    expect(channelSplits.get(dailyRow.id)).toEqual({
+      cashAmount: 3000,
+      bankAmount: 0,
+      cashCount: 1,
+      bankCount: 0,
+    });
+
+    // Advance rows appear on their exact withdrawal dates (including Dec 1 daily_driver นุ 3,000!)
+    const decNuAdvance = entries.find((e) => e.id === 'salary-advance-live-adv-dec-d02')!;
+    expect(decNuAdvance.date).toBe('2026-12-01');
+    expect(decNuAdvance.amount).toBe(3000);
+
+    // Total outflow across all Nov+Dec rows = 11,500 + 11,500 (พี่เยม) + 2,000 + 3,000 (พี่ฝรั่ง) + 3,000 (นุ) = 31,000 (zero double-counting!)
+    const grandTotal = entries.reduce((sum, e) => sum + e.amount, 0);
+    expect(grandTotal).toBe(31000);
+  });
+
+  it('combines daily + daily_driver + night-guard workers (including OT and special pay) into one net payday row when includeDrivers is true', () => {
+    const testEmployees: FaEmployee[] = [
+      { id: 'emp-w1', name: 'ลุงหล้า', type: 'daily', basePay: 500, inactive: false },
+      { id: 'emp-w2', name: 'พ่อนา', type: 'daily', basePay: 0, inactive: false },
+      { id: 'emp-d2', name: 'นุ', type: 'daily_driver', basePay: 650, inactive: false },
+      { id: 'emp-night-extra', name: 'ลุงสม', type: 'daily', basePay: 0, inactive: false },
+    ];
+    const workLogs: FaWorkLog[] = [
+      { id: 'w1', workDate: '2026-11-16', employeeId: 'emp-w1', workDays: 10, amount: 5000, otAmount: 0, notes: '' },
+      { id: 'w2', workDate: '2026-11-16', employeeId: 'emp-d2', workDays: 15, amount: 9750, otAmount: 0, notes: '' },
+    ];
+    const periodSummaries: FaWorkPeriodSummary[] = [
+      {
+        id: 'sum-w1',
+        periodKey: '2026-11:16-end',
+        employeeId: 'emp-w1',
+        paid: true,
+        specialAmount: 500,
+        advanceAmount: 0,
+        notes: serializeDailyPeriodMeta({
+          otHours: 2,
+          otRate: 100,
+          otAmount: 200,
+          nightCount: 0,
+          nightRate: 200,
+          nightAmount: 0,
+          paidBy: 'AB',
+          paymentMethod: 'cash',
+          note: '',
+        }),
+      },
+      {
+        id: 'sum-w2',
+        periodKey: '2026-11:16-end',
+        employeeId: 'emp-w2',
+        paid: true,
+        specialAmount: 0,
+        advanceAmount: 0,
+        notes: serializeDailyPeriodMeta({
+          otHours: 0,
+          otRate: 100,
+          otAmount: 0,
+          nightCount: 15,
+          nightRate: 200,
+          nightAmount: 3000,
+          paidBy: 'AB',
+          paymentMethod: 'cash',
+          note: '',
+        }),
+      },
+      {
+        id: 'sum-d2',
+        periodKey: '2026-11:16-end',
+        employeeId: 'emp-d2',
+        paid: true,
+        specialAmount: 0,
+        advanceAmount: 0,
+        notes: serializeDailyPeriodMeta({
+          otHours: 12,
+          otRate: 100,
+          otAmount: 1200,
+          nightCount: 12,
+          nightRate: 100,
+          nightAmount: 1200,
+          paymentMethod: 'transfer',
+          note: '',
+        }),
+      },
+      {
+        id: 'sum-night-extra',
+        periodKey: '2026-11:16-end',
+        employeeId: 'emp-night-extra',
+        paid: true,
+        specialAmount: 0,
+        advanceAmount: 0,
+        notes: serializeDailyPeriodMeta({
+          otHours: 0,
+          otRate: 100,
+          otAmount: 0,
+          nightCount: 5,
+          nightRate: 200,
+          nightAmount: 1000,
+          paymentMethod: 'cash',
+          note: '',
+        }),
+      },
+    ];
+    const salaryAdvances = [
+      {
+        id: 'adv-d2',
+        advanceDate: '2026-11-23',
+        employeeId: 'emp-d2',
+        employeeName: 'นุ',
+        amount: 6000,
+        notes: '',
+      },
+    ];
+
+    const { entries, channelSplits } = buildPayrollLedgerWithChannelSplits({
+      employees: testEmployees,
+      workLogs,
+      periodSummaries,
+      salaryAdvances,
+      categories,
+      paidOnly: true,
+      excludeDirectPaid: true,
+      deductAdvances: true,
+      includeDrivers: true,
+      dateMode: 'payment_date',
+    });
+
+    // All 4 workers (daily + night-guard + daily_driver + night-only) combined into ONE unified payday row:
+    // ลุงหล้า: 5,000 + 200 OT + 500 special = 5,700 (cash)
+    // พ่อนา: 3,000 night = 3,000 (cash)
+    // ลุงสม (emp-night-*): 1,000 night = 1,000 (cash)
+    // นุ: 9,750 + 1,200 OT + 1,200 night - 6,000 adv = 6,150 (transfer)
+    // Total net = 15,850 (cash 9,700 + bank 6,150)
+    expect(entries).toHaveLength(1);
+    expect(entries[0].date).toBe('2026-12-01');
+    expect(entries[0].amount).toBe(15850);
+    expect(entries[0].description).toBe(
+      'ค่าแรงคนงาน+คนขับ+คนนอน งวดที่ 2 (16–30/11/69) · 4 คน · หักเบิก 6,000',
+    );
+    expect(entries[0].description).not.toContain('วัน)');
+    expect(channelSplits.get(entries[0].id)).toEqual({
+      cashAmount: 9700,
+      bankAmount: 6150,
+      cashCount: 3,
+      bankCount: 1,
+    });
+  });
+
+  it('combines all monthly staff across different paidBy parties into one single row when combineMonthly is true', () => {
+    const testEmployees: FaEmployee[] = [
+      { id: 'emp-joe', name: 'น้องโจว์', type: 'monthly', basePay: 12000, inactive: false },
+      { id: 'emp-champ', name: 'น้าแชมป์', type: 'monthly', basePay: 15000, inactive: false },
+      { id: 'emp-yem', name: 'พี่เยม', type: 'monthly', basePay: 23000, inactive: false },
+    ];
+    const periodSummaries: FaWorkPeriodSummary[] = [
+      {
+        id: 'm1',
+        periodKey: '2026-11:monthly',
+        employeeId: 'emp-joe',
+        paid: true,
+        specialAmount: 0,
+        advanceAmount: 0,
+        notes: serializeMonthlyPeriodMeta({
+          position: '',
+          positionAllowance: 0,
+          otAmount: 0,
+          otherIncome: 0,
+          paidBy: 'A',
+          paymentMethod: 'transfer',
+          note: '',
+        }),
+      },
+      {
+        id: 'm2',
+        periodKey: '2026-11:monthly',
+        employeeId: 'emp-champ',
+        paid: true,
+        specialAmount: 0,
+        advanceAmount: 0,
+        notes: serializeMonthlyPeriodMeta({
+          position: '',
+          positionAllowance: 0,
+          otAmount: 0,
+          otherIncome: 0,
+          paidBy: 'A',
+          paymentMethod: 'cash',
+          note: '',
+        }),
+      },
+      {
+        id: 'm3',
+        periodKey: '2026-11:monthly',
+        employeeId: 'emp-yem',
+        paid: true,
+        specialAmount: 0,
+        advanceAmount: 0,
+        notes: serializeMonthlyPeriodMeta({
+          position: '',
+          positionAllowance: 0,
+          otAmount: 0,
+          otherIncome: 0,
+          paidBy: 'AB',
+          paymentMethod: 'transfer',
+          note: '',
+        }),
+      },
+    ];
+
+    // Default (LedgerPage / บัญชีบริษัท): stays split into 2 rows (ฝ่าย A + ฝ่าย A และ B)
+    const splitEntries = buildPayrollLedgerEntries({
+      employees: testEmployees,
+      workLogs: [],
+      periodSummaries,
+      categories,
+    });
+    expect(splitEntries).toHaveLength(2);
+
+    // Cashbook (combineMonthly: true): merges into 1 combined row with accurate cash/bank split
+    const { entries, channelSplits } = buildPayrollLedgerWithChannelSplits({
+      employees: testEmployees,
+      workLogs: [],
+      periodSummaries,
+      categories,
+      paidOnly: true,
+      excludeDirectPaid: true,
+      combineMonthly: true,
+      dateMode: 'payment_date',
+    });
+    expect(entries).toHaveLength(1);
+    expect(entries[0].amount).toBe(50000);
+    expect(entries[0].description).toBe(
+      'เงินเดือนพนักงานประจำรายเดือน (1–30/11/69) · 3 คน (น้องโจว์, น้าแชมป์, พี่เยม)',
+    );
+    expect(channelSplits.get(entries[0].id)).toEqual({
+      cashAmount: 15000,
+      bankAmount: 35000,
+      cashCount: 1,
+      bankCount: 2,
+    });
+  });
+
+  it('deducts advances only from daily and daily_driver workers (keeping monthly gross) when deductDailyAdvances + includeDrivers are enabled', () => {
+    const testEmployees: FaEmployee[] = [
+      { id: 'emp-w1', name: 'พี่ฝรั่ง', type: 'daily', basePay: 450, inactive: false },
+      { id: 'emp-d1', name: 'โอเว่น', type: 'daily_driver', basePay: 700, inactive: false },
+      { id: 'emp-m1', name: 'พี่เยม', type: 'monthly', basePay: 30000, inactive: false },
+    ];
+    const workLogs: FaWorkLog[] = [
+      { id: 'w1', workDate: '2026-11-01', employeeId: 'emp-w1', workDays: 12, amount: 5400, otAmount: 0, notes: '' },
+      { id: 'w2', workDate: '2026-11-01', employeeId: 'emp-d1', workDays: 16, amount: 11200, otAmount: 0, notes: '' },
+    ];
+    const periodSummaries: FaWorkPeriodSummary[] = [
+      {
+        id: 'sum-d1',
+        periodKey: '2026-11:1-15',
+        employeeId: 'emp-d1',
+        paid: true,
+        specialAmount: 0,
+        advanceAmount: 0,
+        notes: serializeDailyPeriodMeta({
+          otHours: 3.5,
+          otRate: 100,
+          otAmount: 350,
+          nightCount: 0,
+          nightRate: 200,
+          nightAmount: 0,
+          note: '',
+        }),
+      },
+      {
+        id: 'sum-m1',
+        periodKey: '2026-11:monthly',
+        employeeId: 'emp-m1',
+        paid: true,
+        specialAmount: 0,
+        advanceAmount: 0,
+        notes: serializeMonthlyPeriodMeta({
+          position: '',
+          positionAllowance: 0,
+          otAmount: 0,
+          otherIncome: 0,
+          paidBy: 'AB',
+          note: '',
+        }),
+      },
+    ];
+    const salaryAdvances = [
+      {
+        id: 'adv-w1',
+        advanceDate: '2026-11-15',
+        employeeId: 'emp-w1',
+        employeeName: 'พี่ฝรั่ง',
+        amount: 3000,
+        notes: '',
+      },
+      {
+        id: 'adv-d1',
+        advanceDate: '2026-11-15',
+        employeeId: 'emp-d1',
+        employeeName: 'โอเว่น',
+        amount: 7000,
+        notes: '',
+      },
+      {
+        id: 'adv-m1',
+        advanceDate: '2026-11-10',
+        employeeId: 'emp-m1',
+        employeeName: 'พี่เยม',
+        amount: 11500,
+        notes: '',
+      },
+    ];
+
+    const entries = buildPayrollLedgerEntries({
+      employees: testEmployees,
+      workLogs,
+      periodSummaries,
+      salaryAdvances,
+      categories,
+      includeDrivers: true,
+      deductDailyAdvances: true,
+    });
+
+    const p1 = entries.find((e) => e.sourceId === 'payroll-live:2026-11:1-15')!;
+    const monthly = entries.find((e) => e.sourceId === 'payroll-live:2026-11:monthly:AB')!;
+
+    // Daily + driver combined, deducting advances: (5400 - 3000) + (11200 + 350 - 7000) = 2400 + 4550 = 6950
+    expect(p1).toBeDefined();
+    expect(p1.quantity).toBe(2);
+    expect(p1.amount).toBe(6950);
+    expect(p1.description).toContain('2 คน');
+
+    // Monthly staff stays gross 30,000 (11,500 advance NOT deducted when only deductDailyAdvances is set)
+    expect(monthly).toBeDefined();
+    expect(monthly.amount).toBe(30000);
+  });
+
+  it('updates paidBy for both daily workers and daily drivers across mixed prior parties when includeDrivers is true', () => {
+    const testEmployees: FaEmployee[] = [
+      { id: 'emp-w1', name: 'ลุงหล้า', type: 'daily', basePay: 500, inactive: false },
+      { id: 'emp-d1', name: 'โอเว่น', type: 'daily_driver', basePay: 700, inactive: false },
+    ];
+    const workLogs: FaWorkLog[] = [
+      { id: 'w1', workDate: '2026-11-16', employeeId: 'emp-w1', workDays: 1, amount: 500, otAmount: 0, notes: '' },
+      { id: 'w2', workDate: '2026-11-16', employeeId: 'emp-d1', workDays: 1, amount: 700, otAmount: 0, notes: '' },
+    ];
+    const periodSummaries: FaWorkPeriodSummary[] = [
+      {
+        id: 'sum-w1',
+        periodKey: '2026-11:16-end',
+        employeeId: 'emp-w1',
+        paid: true,
+        specialAmount: 0,
+        advanceAmount: 0,
+        notes: serializeDailyPeriodMeta({
+          otHours: 0,
+          otRate: 100,
+          otAmount: 0,
+          nightCount: 0,
+          nightRate: 200,
+          nightAmount: 0,
+          paidBy: 'AB',
+          note: '',
+        }),
+      },
+    ];
+
+    const target = parsePayrollLedgerSourceId('payroll-live:2026-11:16-end')!;
+    const updates = buildPayrollPaidBySummaryUpdates({
+      target,
+      nextPaidBy: 'A',
+      employees: testEmployees,
+      workLogs,
+      periodSummaries,
+      includeDrivers: true,
+    });
+
+    expect(updates.map((u) => u.employeeId).sort()).toEqual(['emp-d1', 'emp-w1']);
+    for (const u of updates) {
+      expect(parseDailyPeriodMeta(u.notes).paidBy).toBe('A');
+    }
+  });
+
+  it('skips unpaid employees when updating payroll paidBy with paidOnly enabled', () => {
+    const testEmployees: FaEmployee[] = [
+      { id: 'emp-m-paid', name: 'พี่เยม', type: 'monthly', basePay: 23000, inactive: false },
+      { id: 'emp-m-unpaid', name: 'พี่บี', type: 'monthly', basePay: 50000, inactive: false },
+      { id: 'emp-w-paid', name: 'ลุงหล้า', type: 'daily', basePay: 500, inactive: false },
+      { id: 'emp-w-unpaid', name: 'อาวาส', type: 'daily', basePay: 350, inactive: false },
+    ];
+    const workLogs: FaWorkLog[] = [
+      { id: 'wl-1', workDate: '2026-11-05', employeeId: 'emp-w-paid', workDays: 1, amount: 500, otAmount: 0, notes: '' },
+      { id: 'wl-2', workDate: '2026-11-05', employeeId: 'emp-w-unpaid', workDays: 1, amount: 350, otAmount: 0, notes: '' },
+    ];
+    const periodSummaries: FaWorkPeriodSummary[] = [
+      {
+        id: 'sum-m-paid',
+        periodKey: '2026-11:monthly',
+        employeeId: 'emp-m-paid',
+        paid: true,
+        specialAmount: 0,
+        advanceAmount: 0,
+        notes: '',
+      },
+      {
+        id: 'sum-m-unpaid',
+        periodKey: '2026-11:monthly',
+        employeeId: 'emp-m-unpaid',
+        paid: false,
+        specialAmount: 0,
+        advanceAmount: 0,
+        notes: '',
+      },
+      {
+        id: 'sum-w-paid',
+        periodKey: '2026-11:1-15',
+        employeeId: 'emp-w-paid',
+        paid: true,
+        specialAmount: 0,
+        advanceAmount: 0,
+        notes: '',
+      },
+      {
+        id: 'sum-w-unpaid',
+        periodKey: '2026-11:1-15',
+        employeeId: 'emp-w-unpaid',
+        paid: false,
+        specialAmount: 0,
+        advanceAmount: 0,
+        notes: '',
+      },
+    ];
+
+    const monthlyUpdates = buildPayrollPaidBySummaryUpdates({
+      target: { monthKey: '2026-11', bucket: 'monthly', party: null },
+      nextPaidBy: 'AB',
+      employees: testEmployees,
+      workLogs,
+      periodSummaries,
+      paidOnly: true,
+    });
+    expect(monthlyUpdates.map((u) => u.employeeId)).toEqual(['emp-m-paid']);
+
+    const dailyUpdates = buildPayrollPaidBySummaryUpdates({
+      target: { monthKey: '2026-11', bucket: '1-15', party: null },
+      nextPaidBy: 'AB',
+      employees: testEmployees,
+      workLogs,
+      periodSummaries,
+      includeDrivers: true,
+      paidOnly: true,
+    });
+    expect(dailyUpdates.map((u) => u.employeeId)).toEqual(['emp-w-paid']);
+  });
+
+  it('keeps monthly permanent staff salary at full gross amount (130,400 on 01/12/2569) and omits monthly advances when deductDailyAdvances + includeAdvances are used', () => {
+    const testEmployees: FaEmployee[] = [
+      { id: 'emp-m-joe', name: 'น้องโจว์', type: 'monthly', basePay: 12000, inactive: false },
+      { id: 'emp-m-champ', name: 'น้าแชมป์', type: 'monthly', basePay: 15000, inactive: false },
+      { id: 'emp-m-pum', name: 'น้าปุ้ม', type: 'monthly', basePay: 15000, inactive: false },
+      { id: 'emp-m-bee', name: 'พี่บี', type: 'monthly', basePay: 50000, inactive: false },
+      { id: 'emp-m-yem', name: 'พี่เยม', type: 'monthly', basePay: 23000, inactive: false },
+      { id: 'emp-w-frang', name: 'พี่ฝรั่ง', type: 'daily', basePay: 500, inactive: false },
+    ];
+    const workLogs: FaWorkLog[] = [
+      { id: 'w-frang', workDate: '2026-11-20', employeeId: 'emp-w-frang', workDays: 1, amount: 5000, otAmount: 0, notes: '' },
+    ];
+    const periodSummaries: FaWorkPeriodSummary[] = [
+      {
+        id: 'sum-joe',
+        periodKey: '2026-11:monthly',
+        employeeId: 'emp-m-joe',
+        paid: true,
+        specialAmount: 0,
+        advanceAmount: 0,
+        notes: serializeMonthlyPeriodMeta({ position: '', positionAllowance: 0, otAmount: 0, otherIncome: 400, paidBy: 'A', paymentMethod: 'transfer', note: '' }),
+      },
+      {
+        id: 'sum-champ',
+        periodKey: '2026-11:monthly',
+        employeeId: 'emp-m-champ',
+        paid: true,
+        specialAmount: 0,
+        advanceAmount: 0,
+        notes: serializeMonthlyPeriodMeta({ position: '', positionAllowance: 0, otAmount: 0, otherIncome: 0, paidBy: 'A', paymentMethod: 'transfer', note: '' }),
+      },
+      {
+        id: 'sum-pum',
+        periodKey: '2026-11:monthly',
+        employeeId: 'emp-m-pum',
+        paid: true,
+        specialAmount: 0,
+        advanceAmount: 0,
+        notes: serializeMonthlyPeriodMeta({ position: '', positionAllowance: 15000, otAmount: 0, otherIncome: 0, paidBy: 'A', paymentMethod: 'transfer', note: '' }),
+      },
+      {
+        id: 'sum-bee',
+        periodKey: '2026-11:monthly',
+        employeeId: 'emp-m-bee',
+        paid: true,
+        specialAmount: 0,
+        advanceAmount: 0,
+        notes: serializeMonthlyPeriodMeta({ position: '', positionAllowance: 0, otAmount: 0, otherIncome: 0, paidBy: 'AB', paymentMethod: 'cash', note: '' }),
+      },
+      {
+        id: 'sum-yem',
+        periodKey: '2026-11:monthly',
+        employeeId: 'emp-m-yem',
+        paid: true,
+        specialAmount: 0,
+        advanceAmount: 0,
+        notes: serializeMonthlyPeriodMeta({ position: 'ผู้จัดการ', positionAllowance: 0, otAmount: 0, otherIncome: 0, paidBy: 'AB', paymentMethod: 'transfer', note: '' }),
+      },
+      {
+        id: 'sum-frang',
+        periodKey: '2026-11:16-end',
+        employeeId: 'emp-w-frang',
+        paid: true,
+        specialAmount: 0,
+        advanceAmount: 0,
+        notes: serializeDailyPeriodMeta({ otHours: 0, otRate: 100, otAmount: 0, nightCount: 0, nightRate: 200, nightAmount: 0, paidBy: 'AB', paymentMethod: 'cash', note: '' }),
+      },
+    ];
+    const salaryAdvances = [
+      {
+        id: 'adv-yem-nov',
+        advanceDate: '2026-11-10',
+        employeeId: 'emp-m-yem',
+        employeeName: 'พี่เยม',
+        amount: 11500,
+        notes: 'หักเบิกล่วงหน้า (พนักงานรายเดือน) · พี่เยม',
+      },
+      {
+        id: 'adv-frang-nov',
+        advanceDate: '2026-11-22',
+        employeeId: 'emp-w-frang',
+        employeeName: 'พี่ฝรั่ง',
+        amount: 2000,
+        notes: 'คำขอเบิกเงิน · เงินสด',
+      },
+    ];
+
+    const { entries, channelSplits } = buildPayrollLedgerWithChannelSplits({
+      employees: testEmployees,
+      workLogs,
+      periodSummaries,
+      salaryAdvances,
+      categories,
+      paidOnly: true,
+      excludeDirectPaid: true,
+      deductDailyAdvances: true,
+      includeAdvances: true,
+      includeDrivers: true,
+      combineMonthly: true,
+      dateMode: 'payment_date',
+    });
+
+    // Monthly row on 2026-12-01 is full gross 130,400 (12,400 + 15,000 + 30,000 + 50,000 + 23,000), NOT 118,900
+    const monthlyRow = entries.find((e) => e.id === 'payroll-live-2026-11-monthly')!;
+    expect(monthlyRow.date).toBe('2026-12-01');
+    expect(monthlyRow.amount).toBe(130400);
+    expect(channelSplits.get(monthlyRow.id)).toEqual({
+      cashAmount: 50000,
+      bankAmount: 80400,
+      cashCount: 1,
+      bankCount: 4,
+    });
+
+    // Monthly employee advance (พี่เยม 11,500) is NOT emitted as a standalone advance row
+    expect(entries.find((e) => e.id === 'salary-advance-live-adv-yem-nov')).toBeUndefined();
+
+    // Daily worker advance (พี่ฝรั่ง 2,000) IS emitted on 2026-11-22 and deducted from 2026-12-01 daily payday (5,000 - 2,000 = 3,000)
+    expect(entries.find((e) => e.id === 'salary-advance-live-adv-frang-nov')?.amount).toBe(2000);
+    expect(entries.find((e) => e.id === 'payroll-live-2026-11-16-end')?.amount).toBe(3000);
+
+    // Conversely, when deductAdvances + includeAdvances are used (company-ledger & wallet),
+    // พี่เยม's 11,500 advance IS deducted from the 01/12/2569 payout (130,400 -> 118,900) and emitted on 10/11/2569.
+    const netResult = buildPayrollLedgerWithChannelSplits({
+      employees: testEmployees,
+      workLogs,
+      periodSummaries,
+      salaryAdvances,
+      categories,
+      paidOnly: true,
+      excludeDirectPaid: true,
+      deductAdvances: true,
+      includeAdvances: true,
+      includeDrivers: true,
+      combineMonthly: true,
+      dateMode: 'payment_date',
+    });
+    const netMonthlyRow = netResult.entries.find((e) => e.id === 'payroll-live-2026-11-monthly')!;
+    expect(netMonthlyRow.date).toBe('2026-12-01');
+    expect(netMonthlyRow.amount).toBe(118900);
+    expect(netResult.channelSplits.get(netMonthlyRow.id)).toEqual({
+      cashAmount: 50000,
+      bankAmount: 68900,
+      cashCount: 1,
+      bankCount: 4,
+    });
+    const yemAdvRow = netResult.entries.find((e) => e.id === 'salary-advance-live-adv-yem-nov');
+    expect(yemAdvRow?.date).toBe('2026-11-10');
+    expect(yemAdvRow?.amount).toBe(11500);
+  });
+
+  it('preserves night-guard pay (and paidBy updates) for a daily worker removed from the daytime table (excluded: true)', () => {
+    const testEmployees: FaEmployee[] = [
+      { id: 'emp-na', name: 'พ่อนา', type: 'daily', basePay: 450, inactive: false },
+      { id: 'emp-w1', name: 'ลุงหล้า', type: 'daily', basePay: 500, inactive: false },
+    ];
+    const workLogs: FaWorkLog[] = [
+      // Daytime log for พ่อนา should be ignored because excluded: true
+      { id: 'w-na-1', workDate: '2026-12-01', employeeId: 'emp-na', workDays: 1, amount: 450, otAmount: 0, notes: '' },
+      { id: 'w-lha-1', workDate: '2026-12-01', employeeId: 'emp-w1', workDays: 1, amount: 500, otAmount: 0, notes: '' },
+    ];
+    const periodSummaries: FaWorkPeriodSummary[] = [
+      {
+        id: 'sum-na',
+        periodKey: '2026-12:1-15',
+        employeeId: 'emp-na',
+        paid: true,
+        specialAmount: 200,
+        advanceAmount: 0,
+        notes: serializeDailyPeriodMeta({
+          otHours: 2,
+          otRate: 100,
+          otAmount: 200,
+          nightCount: 15,
+          nightRate: 200,
+          nightAmount: 3000,
+          nightListed: true,
+          paidBy: 'AB',
+          excluded: true,
+          note: '',
+        }),
+      },
+      {
+        id: 'sum-lha',
+        periodKey: '2026-12:1-15',
+        employeeId: 'emp-w1',
+        paid: true,
+        specialAmount: 0,
+        advanceAmount: 0,
+        notes: serializeDailyPeriodMeta({
+          otHours: 0,
+          otRate: 100,
+          otAmount: 0,
+          nightCount: 0,
+          nightRate: 200,
+          nightAmount: 0,
+          paidBy: 'AB',
+          note: '',
+        }),
+      },
+    ];
+
+    const entries = buildPayrollLedgerEntries({
+      employees: testEmployees,
+      workLogs,
+      periodSummaries,
+      categories,
+      paidOnly: true,
+    });
+    const p1 = entries.find((e) => e.id === 'payroll-live-2026-12-1-15-AB')!;
+    expect(p1).toBeDefined();
+    // 500 (ลุงหล้า) + 3,000 (พ่อนา night-guard only; excludes 450 wage, 200 OT, 200 special) = 3,500
+    expect(p1.amount).toBe(3500);
+
+    const target = parsePayrollLedgerSourceId(p1.sourceId!)!;
+    const updates = buildPayrollPaidBySummaryUpdates({
+      target,
+      nextPaidBy: 'A',
+      employees: testEmployees,
+      workLogs,
+      periodSummaries,
+      paidOnly: true,
+    });
+    expect(updates.map((u) => u.employeeId).sort()).toEqual(['emp-na', 'emp-w1']);
+    const naUpdate = updates.find((u) => u.employeeId === 'emp-na')!;
+    expect(parseDailyPeriodMeta(naUpdate.notes)).toMatchObject({
+      paidBy: 'A',
+      excluded: true,
+      nightAmount: 3000,
+    });
   });
 });

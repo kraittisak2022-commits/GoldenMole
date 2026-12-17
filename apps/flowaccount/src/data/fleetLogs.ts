@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import { fetchAllSupabaseRows } from '../lib/supabasePagination';
 import { calcFleetCost } from '../calc/fleet';
 import type { FaFleetAsset, FaFleetLog } from '../types';
 import { newId } from '../types';
@@ -20,12 +21,14 @@ const map = (row: any): FaFleetLog => ({
 });
 
 export async function listFleetLogs(): Promise<FaFleetLog[]> {
-  const { data, error } = await supabase
-    .from('fa_fleet_logs')
-    .select('*')
-    .order('work_date', { ascending: false });
-  if (error) throw new Error(error.message);
-  return (data || []).map(map);
+  const rows = await fetchAllSupabaseRows(() =>
+    supabase
+      .from('fa_fleet_logs')
+      .select('*')
+      .order('work_date', { ascending: false })
+      .order('id', { ascending: true }),
+  );
+  return rows.map(map);
 }
 
 export async function getFleetLog(id: string): Promise<FaFleetLog | null> {
@@ -96,6 +99,7 @@ export async function upsertFleetLog(input: {
   totalCost: number;
   dailyRateSnapshot: number;
   assetNameSnapshot: string;
+  ledgerEntryId?: string | null;
 }): Promise<FaFleetLog> {
   const id = input.id || newId('flog');
   const row = {
@@ -109,7 +113,7 @@ export async function upsertFleetLog(input: {
     total_cost: Number(input.totalCost) || 0,
     daily_rate_snapshot: Number(input.dailyRateSnapshot) || 0,
     asset_name_snapshot: input.assetNameSnapshot.trim(),
-    ledger_entry_id: null,
+    ledger_entry_id: input.ledgerEntryId ?? null,
   };
   const { data, error } = await supabase.from('fa_fleet_logs').upsert(row).select('*').single();
   if (error) throw new Error(error.message);

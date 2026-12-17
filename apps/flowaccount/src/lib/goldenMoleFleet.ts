@@ -1,6 +1,14 @@
 import type { FaEmployee, FaFleetAsset, FaFleetLog, LedgerPaidBy } from '../types';
-import { resolveExcavatorMachinePaidBy } from './excavatorLedger';
-import { DEFAULT_DRIVER_BY_ASSET, normalizeDriverName } from './excavatorSummary';
+import {
+  isExcavatorPeriodPaid,
+  isExcavatorPeriodRentalDirectPaid,
+  resolveExcavatorMachinePaidBy,
+} from './excavatorLedger';
+import {
+  DEFAULT_DRIVER_BY_ASSET,
+  getExcavatorBillingCycle,
+  normalizeDriverName,
+} from './excavatorSummary';
 import {
   classifyFleetAsset,
   encodeFleetLogMeta,
@@ -9,6 +17,7 @@ import {
   parseFleetLogMeta,
 } from './fleetMeta';
 import {
+  GOLDENMOLE_SEPT_PARTIAL_MONTH_KEY,
   matchGoldenMoleEmployees,
   type GoldenMoleEmployeeRow,
   type GoldenMoleSyncMode,
@@ -137,7 +146,11 @@ const VEHICLE_ALIAS_LOOKUP = (() => {
 })();
 
 export function canSyncGoldenMoleFleetMonth(monthKey: string): boolean {
-  return isMonthKey(monthKey) && monthKey >= GOLDENMOLE_FLEET_SYNC_MIN_MONTH_KEY;
+  return (
+    isMonthKey(monthKey) &&
+    (monthKey >= GOLDENMOLE_FLEET_SYNC_MIN_MONTH_KEY ||
+      monthKey === GOLDENMOLE_SEPT_PARTIAL_MONTH_KEY)
+  );
 }
 
 export function isGoldenMoleFleetLogId(id: string): boolean {
@@ -458,19 +471,26 @@ function resolvePriorExcavatorPaidBy(
     return resolveExcavatorMachinePaidBy(existingFleetLogs, monthKey, assetId);
   }
 
-  // 2. Carry forward from the latest prior month that has a unique paidBy for this machine
+  // 2. Carry forward from the latest prior month, or fall back to earliest subsequent month when backfilling
   const priorMonths = new Set<string>();
+  const subsequentMonths = new Set<string>();
   for (const log of existingFleetLogs) {
     if (log.assetId !== assetId) continue;
     const m = getFleetLogMonth(log);
-    if (!isMonthKey(m) || m >= monthKey) continue;
+    if (!isMonthKey(m) || m === monthKey) continue;
     const meta = parseFleetLogMeta(log.driverName);
     if (meta.kind === 'excavator_daily' && meta.paidBy) {
-      priorMonths.add(m);
+      if (m < monthKey) priorMonths.add(m);
+      else subsequentMonths.add(m);
     }
   }
   const sortedPrior = [...priorMonths].sort((a, b) => b.localeCompare(a));
   for (const m of sortedPrior) {
+    const inherited = resolveExcavatorMachinePaidBy(existingFleetLogs, m, assetId);
+    if (inherited) return inherited;
+  }
+  const sortedSubsequent = [...subsequentMonths].sort((a, b) => a.localeCompare(b));
+  for (const m of sortedSubsequent) {
     const inherited = resolveExcavatorMachinePaidBy(existingFleetLogs, m, assetId);
     if (inherited) return inherited;
   }
@@ -645,6 +665,7 @@ export function buildGoldenMoleFleetMonthSyncPlan(input: {
 
   // Deduplicate transactions per (kind, assetId, workDate)
   const resolvedCells = new Map<string, ResolvedCell>();
+  const isSeptPartial = monthKey === GOLDENMOLE_SEPT_PARTIAL_MONTH_KEY;
 
   for (const tx of input.transactions) {
     const workDate = normalizeDateYmd(tx.date);
@@ -656,7 +677,20 @@ export function buildGoldenMoleFleetMonthSyncPlan(input: {
     const label = resolveGoldenMoleVehicleLabel(tx, input.gmVehicles);
     if (!label) continue;
 
+    // For 2026-09: trucks & half-month excavators sync only 16–30 Sep; monthly excavators sync full 1–30 Sep
+    if (isSeptPartial && workDate < '2026-09-16') {
+      if (usageKind !== 'macro') continue;
+      if (getExcavatorBillingCycle({ id: '', name: label }, monthKey) === 'half_month') continue;
+    }
+
     const { asset, gmVehicle } = resolveOrCreateAsset(tx, label, usageKind);
+    if (
+      isSeptPartial &&
+      workDate < '2026-09-16' &&
+      getExcavatorBillingCycle(asset, monthKey) === 'half_month'
+    ) {
+      continue;
+    }
     const workDays = tx.work_type === 'HalfDay' ? 0.5 : 1;
 
     if (usageKind === 'macro') {
@@ -772,11 +806,12 @@ export function buildGoldenMoleFleetMonthSyncPlan(input: {
     }
 
     const existing = existingMonthCellMap.get(cellKey);
-    if (mode === 'auto' && existing && !isGoldenMoleFleetLogId(existing.id)) {
+    const existingMeta = existing ? parseFleetLogMeta(existing.driverName) : null;
+    const isManualAdjustedTruck =
+      existingMeta?.kind === 'truck_daily' && Boolean(existingMeta.manualAdjusted);
+    if (mode === 'auto' && existing && (!isGoldenMoleFleetLogId(existing.id) || isManualAdjustedTruck)) {
       continue;
     }
-
-    const existingMeta = existing ? parseFleetLogMeta(existing.driverName) : null;
 
     let encodedDriverName: string;
     if (cell.kind === 'truck_daily') {
@@ -785,11 +820,30 @@ export function buildGoldenMoleFleetMonthSyncPlan(input: {
         kind: 'truck_daily',
         truckType: getTruckTypeLabel(cell.asset),
         paid: prevTruckMeta?.paid ?? false,
+        ...(prevTruckMeta?.paidBy ? { paidBy: prevTruckMeta.paidBy } : {}),
+        ...(cell.workDays > 0 && cell.workDays <= 0.5 ? { billingMode: 'half_day' } : {}),
         note: prevTruckMeta?.note ?? '',
       });
     } else {
       const prevExcMeta = existingMeta?.kind === 'excavator_daily' ? existingMeta : null;
       const paidBy = prevExcMeta?.paidBy ?? getExcavatorPaidBy(cell.asset.id);
+      const targetHalf =
+        getExcavatorBillingCycle(cell.asset, monthKey) === 'half_month'
+          ? Number(cell.workDate.slice(8, 10)) <= 15
+            ? '1-15'
+            : '16-end'
+          : undefined;
+      const paid = prevExcMeta
+        ? Boolean(prevExcMeta.paid)
+        : isExcavatorPeriodPaid(input.existingFleetLogs, monthKey, cell.asset.id, targetHalf);
+      const rentalDirectPaid = prevExcMeta
+        ? Boolean(prevExcMeta.rentalDirectPaid)
+        : isExcavatorPeriodRentalDirectPaid(
+            input.existingFleetLogs,
+            monthKey,
+            cell.asset.id,
+            targetHalf,
+          );
       const preservedNote =
         prevExcMeta?.note && !prevExcMeta.note.startsWith('ขับแทน:')
           ? prevExcMeta.note
@@ -799,6 +853,8 @@ export function buildGoldenMoleFleetMonthSyncPlan(input: {
         driver: cell.excavatorDriver || '—',
         driverWage: cell.excavatorDriverWage ?? 0,
         paidBy,
+        paid,
+        ...(rentalDirectPaid ? { rentalDirectPaid: true } : {}),
         note: preservedNote,
       });
     }
@@ -841,6 +897,7 @@ export function buildGoldenMoleFleetMonthSyncPlan(input: {
     if (getFleetLogMonth(log) !== monthKey) continue;
     const meta = parseFleetLogMeta(log.driverName);
     if (meta.kind !== 'truck_daily' && meta.kind !== 'excavator_daily') continue;
+    if (mode === 'auto' && meta.kind === 'truck_daily' && meta.manualAdjusted) continue;
     const key = `${meta.kind}|${log.assetId}|${log.workDate}`;
     if (!resolvedCells.has(key)) {
       logIdsToDelete.push(log.id);

@@ -13,6 +13,7 @@ interface Props {
   printedAtLabel: string;
   printedBy?: string;
   pageBreakBefore?: boolean;
+  orientation?: 'portrait' | 'landscape';
 }
 
 function SingleTeamItemsTable({
@@ -93,6 +94,7 @@ export default function TeamExpensesReportSheet({
   printedAtLabel,
   printedBy,
   pageBreakBefore = false,
+  orientation = 'portrait',
 }: Props) {
   const { monthKey, overview, teamReport } = report;
   const { totals, byCategory, abCategoryGroups, itemsA, itemsB, itemsAB, itemsUnset } = teamReport;
@@ -106,7 +108,8 @@ export default function TeamExpensesReportSheet({
     <article
       aria-label="รายงานรายจ่ายแยกตามทีม A B และ A และ B"
       className={[
-        'report-sheet mx-auto max-w-[980px] rounded-lg border border-border bg-white p-6 text-ink shadow-sm sm:p-8 print:max-w-none print:rounded-none print:border-0 print:p-0 print:shadow-none',
+        'report-sheet mx-auto rounded-lg border border-border bg-white p-6 text-ink shadow-sm sm:p-8 print:max-w-none print:rounded-none print:border-0 print:p-0 print:shadow-none',
+        orientation === 'landscape' ? 'w-full max-w-none' : 'max-w-[980px]',
         pageBreakBefore ? 'report-page-break' : '',
       ].join(' ')}
     >
@@ -114,13 +117,13 @@ export default function TeamExpensesReportSheet({
         docCode="FA-REP-02"
         title="รายงานรายจ่ายแยกตามทีม (ทีม A · ทีม B · ทีม A และ B)"
         subtitle="สรุปยอดรายจ่ายประจำเดือนแยกตามผู้รับผิดชอบ พร้อมคำนวณแบ่งครึ่งรายการร่วม (A และ B ฝ่ายละ 50%)"
-        periodLabel={`${monthLabel} (1 – ${overview.daysCount} ${monthLabel})`}
+        periodLabel={`1 – ${overview.daysCount} ${monthLabel}`}
         printedAtLabel={printedAtLabel}
         printedBy={printedBy}
       />
 
       {/* Section 1: Team Settlement Summary */}
-      <section className="mt-6 space-y-3">
+      <section className="mt-4 space-y-3 print:mt-3.5">
         <h3 className="text-sm font-bold uppercase tracking-wide text-ink">
           1. ตารางสรุปยอดรายจ่ายและภาระรับผิดชอบสุทธิแยกตามทีม
         </h3>

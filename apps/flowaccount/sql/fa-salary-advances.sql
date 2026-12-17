@@ -6,6 +6,7 @@ CREATE TABLE IF NOT EXISTS fa_salary_advances (
   employee_name TEXT NOT NULL DEFAULT '',
   amount NUMERIC NOT NULL DEFAULT 0 CHECK (amount >= 0),
   notes TEXT NOT NULL DEFAULT '',
+  payment_channel TEXT CHECK (payment_channel IN ('cash', 'bank')),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 

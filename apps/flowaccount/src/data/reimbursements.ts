@@ -1,5 +1,7 @@
+import { localTodayIso } from '../lib/ledgerMonth';
 import { isAccruedPayerName } from '../lib/ledgerPayer';
 import { supabase } from '../lib/supabase';
+import { fetchAllSupabaseRows } from '../lib/supabasePagination';
 import type {
   EntryType,
   FaCategory,
@@ -78,11 +80,16 @@ const map = (row: any): FaReimbursement => ({
 });
 
 export async function listReimbursements(opts?: { payerId?: string }): Promise<FaReimbursement[]> {
-  let q = supabase.from('fa_reimbursements').select('*').order('date', { ascending: false });
-  if (opts?.payerId) q = q.eq('payer_id', opts.payerId);
-  const { data, error } = await q;
-  if (error) throw new Error(error.message);
-  return (data || []).map(map);
+  const rows = await fetchAllSupabaseRows(() => {
+    let q = supabase
+      .from('fa_reimbursements')
+      .select('*')
+      .order('date', { ascending: false })
+      .order('id', { ascending: true });
+    if (opts?.payerId) q = q.eq('payer_id', opts.payerId);
+    return q;
+  });
+  return rows.map(map);
 }
 
 export async function saveReimbursement(input: {
@@ -282,6 +289,36 @@ export async function updateReimbursementCategory(input: {
   return map(data);
 }
 
+export async function updateReimbursementDescription(input: {
+  id: string;
+  description: string;
+  ledgerEntryId?: string | null;
+}): Promise<FaReimbursement> {
+  const trimmed = input.description.trim();
+  if (!trimmed) {
+    throw new Error('กรุณาระบุชื่อรายการ');
+  }
+
+  const { data, error } = await supabase
+    .from('fa_reimbursements')
+    .update({ description: trimmed })
+    .eq('id', input.id)
+    .select('*')
+    .single();
+  if (error) throw new Error(error.message);
+
+  const ledgerId = input.ledgerEntryId ?? data.ledger_entry_id ?? null;
+  if (ledgerId) {
+    const { error: ledgerError } = await supabase
+      .from('fa_ledger_entries')
+      .update({ description: trimmed })
+      .eq('id', ledgerId);
+    if (ledgerError) throw new Error(ledgerError.message);
+  }
+
+  return map(data);
+}
+
 export async function rejectReimbursement(id: string): Promise<void> {
   const { data: existing } = await supabase
     .from('fa_reimbursements')
@@ -397,10 +434,24 @@ export function isTransferWithoutSlipRepayment(row: FaReimbursement): boolean {
   );
 }
 
+export function resolveRepaidDateAndTimestamp(
+  repaidDate?: string | null,
+  now = new Date(),
+): { date: string; repaidAt: string } {
+  const todayStr = localTodayIso(now);
+  const candidate = (repaidDate || '').trim();
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(candidate) ? candidate : todayStr;
+  // Store noon Bangkok time (+07:00 = 05:00Z) for custom/backdated dates so date never drifts across UTC/TH timezones.
+  const repaidAt = date === todayStr ? now.toISOString() : `${date}T12:00:00+07:00`;
+  return { date, repaidAt };
+}
+
 export async function markReimbursementRepaid(input: {
   id: string;
   method: 'slip' | 'transfer' | 'cash';
   proofUrl?: string | null;
+  /** YYYY-MM-DD date of repayment transfer/cash (used as fa_ledger_entries.date to match bank statement). Defaults to local today. */
+  repaidDate?: string;
 }): Promise<FaReimbursement> {
   if (input.method === 'slip' && !input.proofUrl) {
     throw new Error('กรุณาแนบไฟล์สลิป');
@@ -422,10 +473,16 @@ export async function markReimbursementRepaid(input: {
     throw new Error('รายการยังไม่มีหมวดหมู่ที่อนุมัติ');
   }
 
+  const { date: repaidDateIso, repaidAt } = resolveRepaidDateAndTimestamp(input.repaidDate);
+  const isAccruedPayer = isAccruedPayerName(claim.payerName);
+  // Accrued payers (พี่กั้ง / ก้อปปี้) settle separately outside รายรับ-รายจ่าย and
+  // keep their actual recorded transaction date (claim.date) in บัญชีบริษัท.
+  const ledgerDate = isAccruedPayer ? claim.date : repaidDateIso;
+
   let ledgerEntryId = claim.ledgerEntryId || null;
   if (!ledgerEntryId) {
     const ledger = await saveLedgerEntry({
-      date: claim.date,
+      date: ledgerDate,
       description: claim.description.trim(),
       categoryId: claim.approvedCategoryId,
       entryType: 'expense',
@@ -436,6 +493,12 @@ export async function markReimbursementRepaid(input: {
       createdBy: claim.approvedBy || null,
     });
     ledgerEntryId = ledger.id;
+  } else if (!isAccruedPayer) {
+    const { error: ledgerDateError } = await supabase
+      .from('fa_ledger_entries')
+      .update({ date: ledgerDate })
+      .eq('id', ledgerEntryId);
+    if (ledgerDateError) throw new Error(ledgerDateError.message);
   }
 
   const proofValue =
@@ -449,7 +512,7 @@ export async function markReimbursementRepaid(input: {
     .from('fa_reimbursements')
     .update({
       repayment_proof_url: proofValue,
-      repaid_at: new Date().toISOString(),
+      repaid_at: repaidAt,
       ledger_entry_id: ledgerEntryId,
     })
     .eq('id', input.id)
@@ -462,14 +525,21 @@ export async function markReimbursementRepaid(input: {
 export async function attachRepaymentProof(input: {
   id: string;
   proofUrl: string;
+  repaidDate?: string;
 }): Promise<FaReimbursement> {
-  return markReimbursementRepaid({ id: input.id, method: 'slip', proofUrl: input.proofUrl });
+  return markReimbursementRepaid({
+    id: input.id,
+    method: 'slip',
+    proofUrl: input.proofUrl,
+    repaidDate: input.repaidDate,
+  });
 }
 
 export async function markReimbursementsRepaidBatch(input: {
   ids: string[];
   method: 'slip' | 'transfer' | 'cash';
   proofUrl?: string | null;
+  repaidDate?: string;
 }): Promise<FaReimbursement[]> {
   const uniqueIds = [...new Set(input.ids.filter(Boolean))];
   if (uniqueIds.length === 0) {
@@ -486,6 +556,7 @@ export async function markReimbursementsRepaidBatch(input: {
         id,
         method: input.method,
         proofUrl: input.proofUrl,
+        repaidDate: input.repaidDate,
       }),
     );
   }

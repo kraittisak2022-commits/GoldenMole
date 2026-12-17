@@ -1,6 +1,7 @@
 import type {
   FaCategory,
   FaEmployee,
+  FaEmployeeSalaryReview,
   FaFleetAsset,
   FaFleetLog,
   FaLedgerEntry,
@@ -11,9 +12,12 @@ import type {
 import { isFuelEntry, summarizeFuelEntries, type FuelSummary } from './fuelMeta';
 import { buildExcavatorMonthlySummary, collectOverviewExcavators } from './excavatorSummary';
 import { getFleetLogHalf, getFleetLogMonth, parseFleetLogMeta } from './fleetMeta';
+import { resolveEmployeeBasePayForMonth } from './salaryReviews';
 import {
   calcDailyPeriodTotals,
   calcMonthlyPeriodTotals,
+  calcNightGuardOnlyTotals,
+  isNightGuardOnlyEmployee,
   isPeriodSummaryExcluded,
   monthlyPeriodKey,
   parseDailyPeriodMeta,
@@ -76,6 +80,11 @@ export interface MonthlyOverview {
   fleet: {
     excavator: FleetOverviewBucket & {
       rentalCost: number;
+      ownerAdvance: number;
+      partsDeduction: number;
+      partsCount: number;
+      totalDeduction: number;
+      netRentalPayable: number;
       driverOtHours: number;
       driverOtAmount: number;
       refDriverWage: number;
@@ -116,12 +125,24 @@ export function buildMonthlyOverview(input: {
   workLogs: FaWorkLog[];
   periodSummaries: FaWorkPeriodSummary[];
   advances: FaSalaryAdvance[];
+  salaryReviews?: FaEmployeeSalaryReview[];
   fleetAssets: FaFleetAsset[];
   fleetLogs: FaFleetLog[];
   fuelSalesAmount?: number;
   fuelSalesLiters?: number;
 }): MonthlyOverview {
-  const { monthKey, ledger, categories, employees, workLogs, periodSummaries, advances, fleetAssets, fleetLogs } = input;
+  const {
+    monthKey,
+    ledger,
+    categories,
+    employees,
+    workLogs,
+    periodSummaries,
+    advances,
+    salaryReviews = [],
+    fleetAssets,
+    fleetLogs,
+  } = input;
   const daysCount = daysInMonth(monthKey) || 30;
 
   // --- 1. Payroll (Daily workers only — excludes excavator daily_driver; plus Monthly staff) ---
@@ -149,19 +170,25 @@ export function buildMonthlyOverview(input: {
 
     for (const emp of activeDaily) {
       const sumRow = summaryMap.get(`${pKey}|${emp.id}`);
-      if (isPeriodSummaryExcluded(sumRow)) continue;
-      const empLogs = workLogs.filter((l) => l.employeeId === emp.id && dateSet.has(l.workDate));
+      const dayExcluded = isPeriodSummaryExcluded(sumRow);
+      if (dayExcluded && isNightGuardOnlyEmployee(emp)) continue;
       const meta = parseDailyPeriodMeta(sumRow?.notes);
+      if (dayExcluded && round2(Number(meta.nightAmount) || 0) <= 0) continue;
+      const empLogs = dayExcluded
+        ? []
+        : workLogs.filter((l) => l.employeeId === emp.id && dateSet.has(l.workDate));
       const adv = advances
         .filter((a) => a.employeeId === emp.id && dateSet.has(a.advanceDate))
         .reduce((s, a) => s + (Number(a.amount) || 0), 0);
 
-      const t = calcDailyPeriodTotals({
-        logs: empLogs,
-        meta,
-        specialAmount: sumRow?.specialAmount || 0,
-        advanceAmount: adv,
-      });
+      const t = dayExcluded
+        ? calcNightGuardOnlyTotals(meta, adv)
+        : calcDailyPeriodTotals({
+            logs: empLogs,
+            meta,
+            specialAmount: sumRow?.specialAmount || 0,
+            advanceAmount: adv,
+          });
 
       if (empLogs.length > 0 || t.totalEarnings > 0 || adv > 0) {
         activeInPeriod += 1;
@@ -212,7 +239,7 @@ export function buildMonthlyOverview(input: {
       .filter((a) => a.employeeId === emp.id && a.advanceDate.startsWith(monthKey))
       .reduce((s, a) => s + (Number(a.amount) || 0), 0);
     const t = calcMonthlyPeriodTotals({
-      basePay: emp.basePay,
+      basePay: resolveEmployeeBasePayForMonth(emp, monthKey, salaryReviews),
       meta,
       specialAmount: sumRow?.specialAmount || 0,
       advanceAmount: adv,
@@ -247,6 +274,8 @@ export function buildMonthlyOverview(input: {
     fleetLogs: monthFleet,
     employees,
     periodSummaries,
+    ledgerEntries: ledger,
+    categories,
   });
 
   let tdP1Days = 0;
@@ -259,7 +288,7 @@ export function buildMonthlyOverview(input: {
 
   for (const log of monthFleet) {
     const meta = parseFleetLogMeta(log.driverName);
-    if (meta.kind === 'excavator_daily') {
+    if (meta.kind === 'excavator_daily' || meta.kind === 'excavator_owner_advance') {
       continue;
     } else if (meta.kind === 'truck_daily') {
       if (getFleetLogHalf(log) === '1-15') {
@@ -288,6 +317,11 @@ export function buildMonthlyOverview(input: {
         : 0,
     totalCost: excSummary.totals.overviewTotal,
     rentalCost: excSummary.totals.rental,
+    ownerAdvance: excSummary.totals.ownerAdvance,
+    partsDeduction: excSummary.totals.partsDeduction,
+    partsCount: excSummary.unassignedParts.length,
+    totalDeduction: excSummary.totals.totalDeduction,
+    netRentalPayable: excSummary.totals.netRentalPayable,
     driverOtHours: excSummary.totals.driverOtHours,
     driverOtAmount: excSummary.totals.driverOtAmount,
     refDriverWage: excSummary.totals.driver,
@@ -324,7 +358,7 @@ export function buildMonthlyOverview(input: {
 
   // --- 3. Fuel & General Expenses (from fa_ledger_entries — strictly partitioned, zero double count!) ---
   const monthLedger = ledger.filter((e) => e.date.startsWith(monthKey));
-  const fuelSummary = summarizeFuelEntries(monthLedger);
+  const fuelSummary = summarizeFuelEntries(monthLedger.filter((e) => Number(e.amount) > 0));
   const fuelSalesOutAmount = round2(Math.max(0, Number(input.fuelSalesAmount) || 0));
   const fuelSalesOutLiters = round2(Math.max(0, Number(input.fuelSalesLiters) || 0));
   const fuelNetAmount = round2(fuelSummary.totalAmount - fuelSalesOutAmount);
@@ -343,6 +377,7 @@ export function buildMonthlyOverview(input: {
   const generalRows = monthLedger.filter(
     (e) =>
       e.entryType === 'expense' &&
+      Number(e.amount) > 0 &&
       !isFuelEntry(e) &&
       e.source !== 'payroll' &&
       e.source !== 'fleet',

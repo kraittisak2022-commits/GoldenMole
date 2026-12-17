@@ -1,42 +1,24 @@
-# Implementation Plan: Audit History Logging (`ประวัติการแก้ไข`)
+# Spec & Plan: เริ่มนับยอดหน้าเป๋าตัง (`/wallet`) ตั้งแต่เดือนธันวาคม 2569 (`2026-12`)
 
-## Architecture & Slice Breakdown
+## Objective
+ผู้ใช้เริ่มตั้งยอดยกมาแยกเงินสด/ธนาคารในหน้า **เป๋าตัง (`/wallet`)** ตั้งแต่เดือน **ธันวาคม 2569 (`2026-12`)** เป็นเดือนแรก จึงต้องการให้หน้าเป๋าตังเริ่มนับยอด กราฟแนวโน้ม ตัวเลือกเดือน และตาราง **สรุปเป๋าตังเปรียบเทียบรายเดือน** ตั้งแต่ `2026-12` เป็นต้นไป (ไม่แสดง ก.ย.–พ.ย. 2569 ที่มีเงินสดติดลบสะสม และไม่ดึงเงินสดติดลบจากเดือนก่อนหน้ามาปน) โดยที่หน้า **รายรับ-รายจ่าย (`/company-ledger`)** ยังดูข้อมูลเดือนก่อนหน้าได้ตามปกติ
 
-### Slice 1: Pure Diff Engine, Formatting & Serialization (`src/lib/auditLog.ts` + `src/lib/auditLog.test.ts`)
-- Define core types in `src/types.ts` (and re-export from `src/lib/auditLog.ts`):
-  - `AuditModule`: `'payroll' | 'ledger' | 'land' | 'fleet' | 'fuel' | 'reimbursements' | 'categories' | 'masters'`
-  - `AuditOperation`: `'create' | 'update' | 'delete'`
-  - `FaAuditDiffItem`: `{ field: string; before: string; after: string }`
-  - `FaAuditLog`: `{ id, createdAt, timestampLabel, adminId, adminName, actorUsername?, actorRole?, module, operation, entityLabel, entityId?, summary?, changes: FaAuditDiffItem[] }`
-- Implement pure functions in `src/lib/auditLog.ts`:
-  - `formatBangkokTimestamp(date?: Date | string): string` (`D/M/BBBB HH:mm:ss` in `Asia/Bangkok`)
-  - `diffFields(specs)` — normalizes primitives/nulls/numbers/booleans, skips identical values, formats `'' | null | undefined` as `'—'`
-  - Domain diff helpers (`diffLedgerEntry`, `diffLandDeal`, `diffFleetLog`, `diffEmployee`, `diffFleetAsset`, `diffReimbPayer`, `diffCategory`)
-  - `serializeAuditDetails(meta)` & `parseAuditLogRow(row)` for `public.admin_logs`
-  - `filterAuditLogs(logs, filter)` for client-side filtering (module, operation, monthKey, query)
+## Tech Stack & Commands
+- React 18 + TypeScript + Vite + Vitest + Testing Library
+- Lint: `npm run lint`
+- Build: `npm run build`
+- Test: `npm test`
 
-### Slice 2: Persistence & Query Layer (`src/data/auditLogs.ts` + `src/data/auditLogs.test.ts`)
-- `recordAuditLog(input)`:
-  - Resolves actor from `input.actor ?? readSession()`
-  - Skips no-op `update` when `changes.length === 0 && !input.summary`
-  - Writes to `supabase.from('admin_logs').insert(...)` when `hasSupabaseConfig` is true; falls back to bounded `localStorage` (`fa_audit_logs_fallback_v1`) on error or missing config
-  - Never throws so business mutations cannot fail due to logging
-- `listAuditLogs(opts)`:
-  - Queries `supabase.from('admin_logs').select('*').like('action', prefix).order('created_at', { ascending: false }).limit(limit)`
-  - Merges deduplicated local fallback entries sorted newest-first
-- Document schema mapping in `sql/fa-audit-logs.sql` (commented reference + optional index on `admin_logs(action, created_at desc)`).
+## Project Structure
+- `src/lib/walletCalc.ts` — เพิ่ม `WALLET_START_MONTH_KEY = '2026-12'` และรองรับ `minMonthKey` ใน `buildWalletTimeline` โดยตัดเดือนก่อน `minMonthKey` ออกและเริ่มนับ `prevMonth = null` ที่ `minMonthKey` (คง `totalOpening` ให้ตรงกับ `companyMonth.openingBalance` 100%)
+- `src/pages/WalletPage.tsx` — ส่ง `minMonthKey: WALLET_START_MONTH_KEY`, บังคับเดือนเริ่มต้นไม่ต่ำกว่า `2026-12` (`clampWalletMonth`), และปิดปุ่ม `เดือนก่อนหน้า` เมื่ออยู่ที่เดือนเริ่มต้น `2026-12`
+- `src/lib/walletCalc.test.ts` & `src/pages/WalletPage.test.tsx` — ชุดทดสอบยืนยันพฤติกรรมครบถ้วน
 
-### Slice 3: Audit History UI & Navigation (`src/components/AuditLogList.tsx`, `src/components/AuditLogModal.tsx`, `src/pages/AuditLogsPage.tsx`, `src/pages/AuditLogsPage.test.tsx`)
-- Reusable `AuditLogList` with filters (module, operation, month, search), summary counts, accessible table/cards, and clear `ค่าเดิม → ค่าใหม่` diff badges.
-- `AuditLogModal` wrapping `AuditLogList` inside `Modal` (`size="2xl"`) for in-page inspection.
-- `AuditLogsPage` routed at `/audit-logs` in `src/App.tsx` and linked in `src/components/AppShell.tsx` (`ประวัติการแก้ไข`).
+## Boundaries
+- **Always:** รักษาความตรงกันของ `totalClosing` กับ `companyMonth.closingBalance` ในเดือน `2026-12` เป็นต้นไป
+- **Never:** ลบหรือซ่อนข้อมูลเดือน ต.ค.–พ.ย. 2569 ในหน้ารายรับ-รายจ่าย (`/company-ledger`) หรือบัญชีบริษัท (`/ledger`)
 
-### Slice 4: Instrument All Editable Modules + Contextual History Buttons
-- `WorkSchedulePanel.tsx`, `SalaryAdvancesPanel.tsx`, `PayrollPage.tsx` (+ contextual `ประวัติการแก้ไข` button)
-- `LedgerPage.tsx` (+ contextual `ประวัติการแก้ไข` button)
-- `LandDealsPage.tsx` (+ contextual `ประวัติการแก้ไข` button)
-- `FleetPage.tsx`, `FuelSalesOutSection.tsx`, `ReimbursementsPage.tsx`, `CategoryManagerModal.tsx`, `MastersPage.tsx`
-- Add targeted unit/integration tests verifying audit log calls on mutations.
-
-### Slice 5: Verification
-- Run `npm run lint`, `npm run build`, and `npm test` to verify zero warnings/errors and all tests green.
+## Success Criteria
+1. ตาราง `สรุปเป๋าตังเปรียบเทียบรายเดือน`, กราฟ `แนวโน้มยอดคงเหลือรายเดือน`, และตัวเลือกเดือนในหน้า `/wallet` เริ่มตั้งแต่ `ธันวาคม 2569` (`2026-12`) เป็นต้นไป ไม่แสดง ก.ย.–พ.ย. 2569
+2. ยอดเงินสดยกมาของเดือน `2026-12` ไม่ติดค่าลบสะสมจาก ก.ย.–พ.ย. 2569 และยกยอดต่อไปยัง `2027-01` ตามปกติ
+3. เมื่อเปิด `/wallet?month=2026-10` ระบบปรับเป็นเดือน `2026-12` อัตโนมัติ และปุ่ม `เดือนก่อนหน้า` ถูกล็อคเมื่ออยู่ที่ `2026-12`

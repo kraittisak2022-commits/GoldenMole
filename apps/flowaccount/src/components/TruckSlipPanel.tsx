@@ -1,13 +1,16 @@
 import { useEffect, useMemo, useState } from 'react';
 import { bahtText } from '../lib/bahtText';
 import {
+  formatTruckDailyNoteSummary,
   getFleetLogHalf,
   getFleetLogMonth,
+  getTruckBillingCycle,
   getTruckTypeLabel,
   parseFleetLogMeta,
+  resolveTruckDailyBillingMode,
 } from '../lib/fleetMeta';
 import { formatMonthLabel } from '../lib/ledgerMonth';
-import { daysForHalf, type PayHalf } from '../lib/workSchedule';
+import { daysForHalf, daysInMonth, type PayHalf } from '../lib/workSchedule';
 import type { FaFleetAsset, FaFleetLog } from '../types';
 import { formatMoney } from '../types';
 import Button from './ui/Button';
@@ -62,17 +65,22 @@ export default function TruckSlipPanel({
 
   const slip = useMemo(() => {
     if (!truck) return null;
+    const isMonthly = getTruckBillingCycle(truck) === 'monthly';
     const periodLogs = logs.filter(
       (l) =>
         l.assetId === truck.id &&
         getFleetLogMonth(l) === monthKey &&
-        getFleetLogHalf(l) === half,
+        (isMonthly || getFleetLogHalf(l) === half),
     );
 
     let dailyDays = 0;
-    let dailyCost = 0;
+    let fullDays = 0;
+    let halfDays = 0;
+    let dailyOnlyCost = 0;
+    let hourlyHours = 0;
+    let hourlyCost = 0;
     let paidFlag = false;
-    let dailyNote = '';
+    const dailyLogsForNotes: FaFleetLog[] = [];
 
     let tripCount = 0;
     let tripCost = 0;
@@ -83,10 +91,18 @@ export default function TruckSlipPanel({
     for (const log of periodLogs) {
       const meta = parseFleetLogMeta(log.driverName);
       if (meta.kind === 'truck_daily') {
-        dailyDays += Number(log.workDays) || 0;
-        dailyCost += Number(log.totalCost) || 0;
+        dailyLogsForNotes.push(log);
+        const mode = resolveTruckDailyBillingMode(log);
+        if (mode === 'hourly') {
+          hourlyHours += Number(meta.hours) || 0;
+          hourlyCost += Number(log.totalCost) || 0;
+        } else {
+          if (mode === 'half_day') halfDays += 1;
+          else fullDays += 1;
+          dailyDays += Number(log.workDays) || (mode === 'half_day' ? 0.5 : 1);
+          dailyOnlyCost += Number(log.totalCost) || 0;
+        }
         if (meta.paid) paidFlag = true;
-        if (meta.note) dailyNote = meta.note;
       } else if (meta.kind === 'truck_trip') {
         tripCount += Number(log.workDays) || 0;
         tripCost += Number(log.totalCost) || 0;
@@ -96,22 +112,41 @@ export default function TruckSlipPanel({
       }
     }
 
-    const totalEarnings = dailyCost + tripCost;
-    const netPay = totalEarnings - tripAdvance;
+    const dailyNote = formatTruckDailyNoteSummary(dailyLogsForNotes);
+    const totalEarnings = Math.round((dailyOnlyCost + hourlyCost + tripCost) * 100) / 100;
+    const netPay = Math.round((totalEarnings - tripAdvance) * 100) / 100;
     const avgTripRate = tripCount > 0 ? Math.round((tripCost / tripCount) * 100) / 100 : 0;
+    const avgHourlyRate =
+      hourlyHours > 0 ? Math.round((hourlyCost / hourlyHours) * 100) / 100 : 0;
 
     let hireMode = 'เช่าเหมาวัน';
-    if (dailyDays > 0 && tripCount > 0) hireMode = 'เช่าเหมาวัน + รายเที่ยว';
-    else if (tripCount > 0) hireMode = 'จ้างรายเที่ยว';
+    if (dailyDays > 0 && hourlyHours > 0 && tripCount > 0) {
+      hireMode = 'เช่าเหมาวัน + รายชั่วโมง + รายเที่ยว';
+    } else if (dailyDays > 0 && hourlyHours > 0) {
+      hireMode = 'เช่าเหมาวัน + รายชั่วโมง';
+    } else if (hourlyHours > 0 && tripCount > 0) {
+      hireMode = 'รายชั่วโมง + รายเที่ยว';
+    } else if (hourlyHours > 0) {
+      hireMode = 'คิดรายชั่วโมง';
+    } else if (dailyDays > 0 && tripCount > 0) {
+      hireMode = 'เช่าเหมาวัน + รายเที่ยว';
+    } else if (tripCount > 0) {
+      hireMode = 'จ้างรายเที่ยว';
+    }
 
     return {
       truckType: getTruckTypeLabel(truck),
       hireMode,
       dailyDays: Math.round(dailyDays * 100) / 100,
-      dailyCost,
+      fullDays,
+      halfDays,
+      dailyCost: Math.round(dailyOnlyCost * 100) / 100,
+      hourlyHours: Math.round(hourlyHours * 100) / 100,
+      hourlyCost: Math.round(hourlyCost * 100) / 100,
+      avgHourlyRate,
       tripCount,
       avgTripRate,
-      tripCost,
+      tripCost: Math.round(tripCost * 100) / 100,
       totalEarnings,
       deductions: tripAdvance,
       netPay,
@@ -119,7 +154,9 @@ export default function TruckSlipPanel({
       driverText: drivers.size ? [...drivers].join(', ') : '—',
       routeText: routes.size ? [...routes].join(', ') : 'วิ่งงานภายในท่าทราย/ไซต์งาน',
       note: dailyNote || '—',
-      periodLabel: `งวดวันที่ ${dayNums[0] ?? 1} – ${dayNums[dayNums.length - 1] ?? 15} ${formatMonthLabel(monthKey)}`,
+      periodLabel: isMonthly
+        ? `ประจำเดือน ${formatMonthLabel(monthKey)} (ทั้งเดือน 1 – ${daysInMonth(monthKey) || 30})`
+        : `งวดวันที่ ${dayNums[0] ?? 1} – ${dayNums[dayNums.length - 1] ?? 15} ${formatMonthLabel(monthKey)}`,
     };
   }, [truck, logs, monthKey, half, dayNums]);
 
@@ -211,11 +248,30 @@ export default function TruckSlipPanel({
               </thead>
               <tbody>
                 <tr className="border-b border-border">
-                  <td className="py-2">1. ค่าเช่ารถบรรทุก (เหมาวัน)</td>
+                  <td className="py-2">
+                    1. ค่าเช่ารถบรรทุก (เหมาวัน)
+                    {slip.halfDays > 0 ? (
+                      <span className="ml-1.5 text-xs text-muted">
+                        (เต็มวัน {slip.fullDays} · ครึ่งวัน {slip.halfDays})
+                      </span>
+                    ) : null}
+                  </td>
                   <td className="py-2 text-right tabular-nums">{formatMoney(slip.dailyDays)} วัน</td>
                   <td className="py-2 text-right tabular-nums">{formatMoney(truck.dailyRate)}</td>
                   <td className="py-2 text-right tabular-nums">{formatMoney(slip.dailyCost)}</td>
                 </tr>
+                {slip.hourlyHours > 0 ? (
+                  <tr className="border-b border-border">
+                    <td className="py-2">ค่าเช่ารถบรรทุก (รายชั่วโมง / กรณีรถเสีย)</td>
+                    <td className="py-2 text-right tabular-nums">
+                      {formatMoney(slip.hourlyHours)} ชม.
+                    </td>
+                    <td className="py-2 text-right tabular-nums">
+                      {slip.avgHourlyRate > 0 ? formatMoney(slip.avgHourlyRate) : '—'}
+                    </td>
+                    <td className="py-2 text-right tabular-nums">{formatMoney(slip.hourlyCost)}</td>
+                  </tr>
+                ) : null}
                 <tr className="border-b border-border">
                   <td className="py-2">2. ค่าจ้างขนส่ง (รายเที่ยว)</td>
                   <td className="py-2 text-right tabular-nums">{formatMoney(slip.tripCount)} เที่ยว</td>
@@ -248,7 +304,11 @@ export default function TruckSlipPanel({
           <div className="mt-5 grid grid-cols-2 gap-3 rounded-md border border-border p-3 text-xs sm:grid-cols-4">
             <div>
               <p className="text-muted">จำนวนวันที่ทำงานจริง</p>
-              <p className="mt-0.5 font-semibold tabular-nums">{formatMoney(slip.dailyDays)} วัน</p>
+              <p className="mt-0.5 font-semibold tabular-nums">
+                {formatMoney(slip.dailyDays)} วัน
+                {slip.halfDays > 0 ? ` (ครึ่งวัน ${slip.halfDays})` : ''}
+                {slip.hourlyHours > 0 ? ` + ${formatMoney(slip.hourlyHours)} ชม.` : ''}
+              </p>
             </div>
             <div>
               <p className="text-muted">จำนวนเที่ยววิ่งขนส่ง</p>

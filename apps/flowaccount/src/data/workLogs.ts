@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import { fetchAllSupabaseRows } from '../lib/supabasePagination';
 import type { FaWorkLog } from '../types';
 import { newId } from '../types';
 
@@ -17,16 +18,21 @@ export async function listWorkLogs(opts?: {
   monthKey?: string;
   employeeIds?: string[];
 }): Promise<FaWorkLog[]> {
-  let q = supabase.from('fa_work_logs').select('*').order('work_date', { ascending: true });
-  if (opts?.monthKey) {
-    const from = `${opts.monthKey}-01`;
-    const to = `${opts.monthKey}-31`;
-    q = q.gte('work_date', from).lte('work_date', to);
-  }
-  if (opts?.employeeIds?.length) q = q.in('employee_id', opts.employeeIds);
-  const { data, error } = await q;
-  if (error) throw new Error(error.message);
-  return (data || []).map(map);
+  const rows = await fetchAllSupabaseRows(() => {
+    let q = supabase
+      .from('fa_work_logs')
+      .select('*')
+      .order('work_date', { ascending: true })
+      .order('id', { ascending: true });
+    if (opts?.monthKey) {
+      const from = `${opts.monthKey}-01`;
+      const to = `${opts.monthKey}-31`;
+      q = q.gte('work_date', from).lte('work_date', to);
+    }
+    if (opts?.employeeIds?.length) q = q.in('employee_id', opts.employeeIds);
+    return q;
+  });
+  return rows.map(map);
 }
 
 export async function saveWorkLog(input: {

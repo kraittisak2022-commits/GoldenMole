@@ -10,6 +10,7 @@ import { listGoldenMoleFuelRecords } from '../data/goldenMoleFuel';
 import { listLedgerEntries } from '../data/ledger';
 import { listReimbursements, syncAccruedPayerReimbursements } from '../data/reimbursements';
 import { listSalaryAdvances } from '../data/salaryAdvances';
+import { listEmployeeSalaryReviews } from '../data/salaryReviews';
 import { listWorkLogs } from '../data/workLogs';
 import { listAllWorkPeriodSummaries } from '../data/workPeriodSummaries';
 import { getFleetLogMonth, parseFleetLogMeta } from '../lib/fleetMeta';
@@ -36,6 +37,7 @@ import { buildPayrollLedgerEntries, mergeLedgerWithPayroll } from '../lib/payrol
 import type {
   FaCategory,
   FaEmployee,
+  FaEmployeeSalaryReview,
   FaFleetAsset,
   FaFleetLog,
   FaLedgerEntry,
@@ -73,6 +75,7 @@ export default function DashboardPage() {
   const [advances, setAdvances] = useState<FaSalaryAdvance[]>([]);
   const [fleetAssets, setFleetAssets] = useState<FaFleetAsset[]>([]);
   const [fleetLogs, setFleetLogs] = useState<FaFleetLog[]>([]);
+  const [salaryReviews, setSalaryReviews] = useState<FaEmployeeSalaryReview[]>([]);
   const [gmFuelRecords, setGmFuelRecords] = useState<GoldenMoleFuelRecord[]>([]);
   const [fuelSaleOverrides, setFuelSaleOverrides] = useState<Record<string, FuelSaleOverride>>({});
   const [pendingReimb, setPendingReimb] = useState(0);
@@ -88,18 +91,20 @@ export default function DashboardPage() {
     void (async () => {
       setLoading(true);
       try {
-        const [led, cats, emps, wlogs, ps, advs, fAssets, flogs, reimb, saleOvs] = await Promise.all([
-          listLedgerEntries(),
-          listCategories({ includeArchived: true }),
-          listEmployees({ includeInactive: true }),
-          listWorkLogs(),
-          listAllWorkPeriodSummaries(),
-          listSalaryAdvances(),
-          listFleetAssets({ includeInactive: true }),
-          listFleetLogs(),
-          listReimbursements(),
-          listFuelSaleOverrides().catch(() => ({} as Record<string, FuelSaleOverride>)),
-        ]);
+        const [led, cats, emps, wlogs, ps, advs, fAssets, flogs, reimb, saleOvs, sRevs] =
+          await Promise.all([
+            listLedgerEntries(),
+            listCategories({ includeArchived: true }),
+            listEmployees({ includeInactive: true }),
+            listWorkLogs(),
+            listAllWorkPeriodSummaries(),
+            listSalaryAdvances(),
+            listFleetAssets({ includeInactive: true }),
+            listFleetLogs(),
+            listReimbursements(),
+            listFuelSaleOverrides().catch(() => ({} as Record<string, FuelSaleOverride>)),
+            listEmployeeSalaryReviews().catch(() => [] as FaEmployeeSalaryReview[]),
+          ]);
         const syncRes = await syncAccruedPayerReimbursements({
           reimbursements: reimb,
           categories: cats,
@@ -121,6 +126,7 @@ export default function DashboardPage() {
         setAdvances(advs);
         setFleetAssets(fAssets);
         setFleetLogs(flogs);
+        setSalaryReviews(sRevs);
         setFuelSaleOverrides(saleOvs);
         setPendingReimb(reimb.filter((r) => r.status === 'pending').length);
 
@@ -128,6 +134,7 @@ export default function DashboardPage() {
           employees: emps,
           workLogs: wlogs,
           periodSummaries: ps,
+          salaryReviews: sRevs,
           categories: cats,
         });
         const allDates = [
@@ -152,9 +159,10 @@ export default function DashboardPage() {
         employees,
         workLogs,
         periodSummaries,
+        salaryReviews,
         categories,
       }),
-    [employees, workLogs, periodSummaries, categories],
+    [employees, workLogs, periodSummaries, salaryReviews, categories],
   );
 
   const excavatorLedgerEntries = useMemo(
@@ -228,6 +236,7 @@ export default function DashboardPage() {
         workLogs,
         periodSummaries,
         advances,
+        salaryReviews,
         fleetAssets,
         fleetLogs,
         fuelSalesAmount: fuelSalesSummary?.totalAmount ?? 0,
@@ -241,6 +250,7 @@ export default function DashboardPage() {
       workLogs,
       periodSummaries,
       advances,
+      salaryReviews,
       fleetAssets,
       fleetLogs,
       fuelSalesSummary,
@@ -258,6 +268,7 @@ export default function DashboardPage() {
         .filter((f) => inRange(f.workDate, rangeFrom, rangeTo))
         .reduce((s, f) => {
           const meta = parseFleetLogMeta(f.driverName);
+          if (meta.kind === 'excavator_owner_advance') return s - (Number(f.totalCost) || 0);
           const driverWage = meta.kind === 'excavator_daily' ? meta.driverWage : 0;
           return s + f.totalCost + driverWage;
         }, 0),
@@ -418,14 +429,14 @@ export default function DashboardPage() {
         <>
           {/* Top 5 Executive KPI Cards matching Sheet 1 สรุปภาพรวม */}
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
-            <Card className="border-slate-900/20 bg-slate-900 p-5 text-white sm:col-span-2 xl:col-span-1">
-              <p className="text-xs font-medium uppercase tracking-wide text-slate-300">
+            <Card className="border-slate-300 p-5 text-black sm:col-span-2 xl:col-span-1">
+              <p className="text-xs font-medium uppercase tracking-wide text-slate-900">
                 ยอดรวมค่าใช้จ่ายทั้งสิ้น
               </p>
-              <p className="mt-2 text-2xl font-semibold tabular-nums">
+              <p className="mt-2 text-2xl font-semibold tabular-nums text-black">
                 {formatMoney(overview.grandTotal)}
               </p>
-              <p className="mt-1 text-xs text-slate-300">
+              <p className="mt-1 text-xs text-slate-800">
                 {formatMonthLabel(monthKey)} · เฉลี่ย {formatMoney(overview.grandTotal / overview.daysCount)} / วัน
               </p>
             </Card>
@@ -585,9 +596,14 @@ export default function DashboardPage() {
                   </tbody>
                 </table>
               </div>
-              {overview.fleet.excavator.driverOtAmount > 0 || overview.fleet.excavator.refDriverWage > 0 ? (
+              {overview.fleet.excavator.driverOtAmount > 0 ||
+              overview.fleet.excavator.refDriverWage > 0 ||
+              overview.fleet.excavator.ownerAdvance > 0 ? (
                 <p className="border-t border-border bg-slate-50/50 px-4 py-2 text-xs text-muted">
                   รวมในยอดรถขุดแล้ว: ค่าเช่ารถ {formatMoney(overview.fleet.excavator.rentalCost)} บาท
+                  {overview.fleet.excavator.ownerAdvance > 0
+                    ? ` − หักสำรองจ่ายเจ้าของรถ ${formatMoney(overview.fleet.excavator.ownerAdvance)} บาท`
+                    : null}
                   {overview.fleet.excavator.refDriverWage > 0
                     ? ` + ค่าคนขับรถขุด ${formatMoney(overview.fleet.excavator.refDriverWage)} บาท`
                     : null}

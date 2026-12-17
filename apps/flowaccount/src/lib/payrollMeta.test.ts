@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   buildFullPeriodNightDays,
   calcNightAmount,
+  calcNightGuardOnlyTotals,
   DEFAULT_NIGHT_RATE,
+  hasActiveNightGuardInSummary,
   isPeriodSummaryExcluded,
   parseDailyPeriodMeta,
   parseEmployeePaymentDefault,
@@ -265,5 +267,48 @@ describe('payrollMeta night guard helpers', () => {
     expect(summary.grandEarnings).toBe(45000);
     expect(summary.grandAdvances).toBe(6000);
     expect(summary.grandNetPay).toBe(39000);
+  });
+
+  it('detects active night-guard participation and computes night-guard-only totals independently of day exclusion', () => {
+    const excludedWithNight = serializeDailyPeriodMeta({
+      otHours: 4,
+      otRate: 100,
+      otAmount: 400,
+      nightCount: 15,
+      nightRate: 200,
+      nightAmount: 3000,
+      nightListed: true,
+      excluded: true,
+      note: 'นอนอย่างเดียว',
+    });
+    const excludedWithoutNight = serializeDailyPeriodMeta({
+      otHours: 2,
+      otRate: 100,
+      otAmount: 200,
+      nightCount: 0,
+      nightRate: 200,
+      nightAmount: 0,
+      excluded: true,
+      note: '',
+    });
+
+    expect(hasActiveNightGuardInSummary({ notes: excludedWithNight })).toBe(true);
+    expect(hasActiveNightGuardInSummary({ notes: excludedWithoutNight })).toBe(false);
+    expect(hasActiveNightGuardInSummary(undefined)).toBe(false);
+
+    const totals = calcNightGuardOnlyTotals(parseDailyPeriodMeta(excludedWithNight), 500);
+    expect(totals).toEqual({
+      workedDays: 0,
+      leaveDays: 0,
+      regularWage: 0,
+      otHours: 0,
+      otAmount: 0,
+      nightCount: 15,
+      nightAmount: 3000,
+      specialAmount: 0,
+      totalEarnings: 3000,
+      advanceAmount: 500,
+      netPay: 2500,
+    });
   });
 });

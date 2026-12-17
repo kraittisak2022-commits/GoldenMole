@@ -2,8 +2,11 @@ export type CategoryKind = 'income' | 'expense' | 'both';
 export type EntryType = 'income' | 'expense';
 export type LedgerSource = 'manual' | 'reimbursement' | 'payroll' | 'fleet';
 export type LedgerPaidBy = 'A' | 'B' | 'AB';
+export type PaymentChannel = 'cash' | 'bank';
+export type WalletTransferDirection = 'bank_to_cash' | 'cash_to_bank';
 export type PayrollPaymentMethod = 'cash' | 'transfer';
 export type EmployeeType = 'monthly' | 'daily' | 'daily_driver';
+export type SalaryReviewOutcome = 'approved_raise' | 'no_change' | 'deferred';
 export type ReimbursementStatus = 'pending' | 'approved' | 'rejected';
 export type LandDealStatus = 'negotiating' | 'deposited' | 'transferred' | 'cancelled';
 
@@ -21,7 +24,31 @@ export interface FaEmployee {
   type: EmployeeType;
   basePay: number;
   inactive: boolean;
+  hireDate?: string | null;
+  reviewIntervalMonths?: number | null;
+  nextReviewDate?: string | null;
 }
+
+export interface FaEmployeeSalaryReview {
+  id: string;
+  employeeId: string;
+  reviewDate: string;
+  effectiveDate: string;
+  outcome: SalaryReviewOutcome;
+  previousPay: number;
+  newPay: number;
+  deltaAmount: number;
+  nextReviewDate?: string | null;
+  reason: string;
+  reviewedBy?: string | null;
+  createdAt?: string;
+}
+
+export const SALARY_REVIEW_OUTCOME_LABEL: Record<SalaryReviewOutcome, string> = {
+  approved_raise: 'อนุมัติขึ้นเงิน',
+  no_change: 'คงอัตราเดิม',
+  deferred: 'เลื่อนรอบพิจารณา',
+};
 
 export interface FaFleetAsset {
   id: string;
@@ -39,8 +66,20 @@ export interface FaLedgerEntry {
   quantity: number;
   amount: number;
   paidBy?: LedgerPaidBy | null;
+  paymentChannel?: PaymentChannel | null;
   source: LedgerSource;
   sourceId?: string | null;
+  createdBy?: string | null;
+  createdAt?: string;
+}
+
+export interface FaWalletTransfer {
+  id: string;
+  transferDate: string;
+  direction: WalletTransferDirection;
+  amount: number;
+  description: string;
+  note: string;
   createdBy?: string | null;
   createdAt?: string;
 }
@@ -128,6 +167,7 @@ export interface FaSalaryAdvance {
   employeeName: string;
   amount: number;
   notes: string;
+  paymentChannel?: PaymentChannel | null;
   createdAt?: string;
 }
 
@@ -277,9 +317,20 @@ export const PAYROLL_PAYMENT_METHOD_LABEL: Record<PayrollPaymentMethod, string> 
   transfer: 'เงินโอน',
 };
 
+export const PAYMENT_CHANNEL_LABEL: Record<PaymentChannel, string> = {
+  cash: 'เงินสด',
+  bank: 'บัญชีธนาคาร',
+};
+
+export const WALLET_TRANSFER_DIRECTION_LABEL: Record<WalletTransferDirection, string> = {
+  bank_to_cash: 'เบิก/ถอนเป็นเงินสด',
+  cash_to_bank: 'ฝากเงินสดเข้าธนาคาร',
+};
+
 export type AuditModule =
   | 'payroll'
   | 'ledger'
+  | 'wallet'
   | 'projects'
   | 'land'
   | 'fleet'
@@ -293,6 +344,7 @@ export type AuditOperation = 'create' | 'update' | 'delete';
 export const AUDIT_MODULE_LABEL: Record<AuditModule, string> = {
   payroll: 'เงินเดือน',
   ledger: 'รายรับ-รายจ่าย',
+  wallet: 'เป๋าตัง',
   projects: 'โครงการ',
   land: 'ซื้อขายที่ดิน',
   fleet: 'ต้นทุนรถ',
@@ -305,6 +357,7 @@ export const AUDIT_MODULE_LABEL: Record<AuditModule, string> = {
 export const AUDIT_MODULE_ORDER: AuditModule[] = [
   'payroll',
   'ledger',
+  'wallet',
   'projects',
   'land',
   'fleet',

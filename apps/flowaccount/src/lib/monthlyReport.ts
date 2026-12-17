@@ -3,6 +3,7 @@ import type {
   EmployeeType,
   FaCategory,
   FaEmployee,
+  FaEmployeeSalaryReview,
   FaFleetAsset,
   FaFleetLog,
   FaLedgerEntry,
@@ -12,9 +13,11 @@ import type {
   LedgerPaidBy,
   LedgerSource,
 } from '../types';
+import { resolveEmployeeBasePayForMonth } from './salaryReviews';
 import {
   buildExcavatorMonthlySummary,
   collectOverviewExcavators,
+  type ExcavatorLedgerPartsItem,
   type ExcavatorMachineSummary,
 } from './excavatorSummary';
 import {
@@ -31,6 +34,8 @@ import { buildPayrollLedgerEntries, mergeLedgerWithPayroll } from './payrollLedg
 import {
   calcDailyPeriodTotals,
   calcMonthlyPeriodTotals,
+  calcNightGuardOnlyTotals,
+  isNightGuardOnlyEmployee,
   isPeriodSummaryExcluded,
   monthlyPeriodKey,
   parseDailyPeriodMeta,
@@ -202,6 +207,7 @@ export interface MonthlyReportInput {
   workLogs: FaWorkLog[];
   periodSummaries: FaWorkPeriodSummary[];
   advances: FaSalaryAdvance[];
+  salaryReviews?: FaEmployeeSalaryReview[];
   fleetAssets: FaFleetAsset[];
   fleetLogs: FaFleetLog[];
   fuelSalesAmount?: number;
@@ -223,6 +229,10 @@ export interface MonthlyReportData {
   };
   fleetDetails: {
     excavators: ExcavatorMachineSummary[];
+    monthlyExcavators: ExcavatorMachineSummary[];
+    halfMonthExcavators: ExcavatorMachineSummary[];
+    partsItems: ExcavatorLedgerPartsItem[];
+    partsDeduction: number;
     truckDailyRows: MonthlyTruckDailySummaryRow[];
     truckTripRows: MonthlyTruckTripReportRow[];
     generalFleetRows: MonthlyGeneralFleetReportRow[];
@@ -263,6 +273,7 @@ export function buildMonthlyReportData(input: MonthlyReportInput): MonthlyReport
     workLogs,
     periodSummaries,
     advances,
+    salaryReviews = [],
     fleetAssets,
     fleetLogs,
     fuelSalesAmount,
@@ -273,6 +284,7 @@ export function buildMonthlyReportData(input: MonthlyReportInput): MonthlyReport
     employees,
     workLogs,
     periodSummaries,
+    salaryReviews,
     categories,
     monthKey,
   });
@@ -288,6 +300,7 @@ export function buildMonthlyReportData(input: MonthlyReportInput): MonthlyReport
     workLogs,
     periodSummaries,
     advances,
+    salaryReviews,
     fleetAssets,
     fleetLogs,
     fuelSalesAmount,
@@ -324,26 +337,33 @@ export function buildMonthlyReportData(input: MonthlyReportInput): MonthlyReport
   for (const emp of activeDaily) {
     const rawP1Sum = summaryMap.get(`${p1Key}|${emp.id}`);
     const rawP2Sum = summaryMap.get(`${p2Key}|${emp.id}`);
+    const isNightOnly = isNightGuardOnlyEmployee(emp);
     const p1Excluded = isPeriodSummaryExcluded(rawP1Sum);
     const p2Excluded = isPeriodSummaryExcluded(rawP2Sum);
-    const p1Sum = p1Excluded ? undefined : rawP1Sum;
-    const p2Sum = p2Excluded ? undefined : rawP2Sum;
+    const rawP1Meta = parseDailyPeriodMeta(rawP1Sum?.notes);
+    const rawP2Meta = parseDailyPeriodMeta(rawP2Sum?.notes);
+    const p1NightOnly = p1Excluded && !isNightOnly && round2(Number(rawP1Meta.nightAmount) || 0) > 0;
+    const p2NightOnly = p2Excluded && !isNightOnly && round2(Number(rawP2Meta.nightAmount) || 0) > 0;
+    const p1Sum = p1Excluded && !p1NightOnly ? undefined : rawP1Sum;
+    const p2Sum = p2Excluded && !p2NightOnly ? undefined : rawP2Sum;
     const p1Logs = p1Excluded
       ? []
       : workLogs.filter((l) => l.employeeId === emp.id && p1Dates.has(l.workDate));
     const p2Logs = p2Excluded
       ? []
       : workLogs.filter((l) => l.employeeId === emp.id && p2Dates.has(l.workDate));
-    const p1Adv = p1Excluded
-      ? 0
-      : advances
-          .filter((a) => a.employeeId === emp.id && p1Dates.has(a.advanceDate))
-          .reduce((s, a) => s + (Number(a.amount) || 0), 0);
-    const p2Adv = p2Excluded
-      ? 0
-      : advances
-          .filter((a) => a.employeeId === emp.id && p2Dates.has(a.advanceDate))
-          .reduce((s, a) => s + (Number(a.amount) || 0), 0);
+    const p1Adv =
+      p1Excluded && !p1NightOnly
+        ? 0
+        : advances
+            .filter((a) => a.employeeId === emp.id && p1Dates.has(a.advanceDate))
+            .reduce((s, a) => s + (Number(a.amount) || 0), 0);
+    const p2Adv =
+      p2Excluded && !p2NightOnly
+        ? 0
+        : advances
+            .filter((a) => a.employeeId === emp.id && p2Dates.has(a.advanceDate))
+            .reduce((s, a) => s + (Number(a.amount) || 0), 0);
 
     if (
       p1Logs.length === 0 &&
@@ -356,18 +376,22 @@ export function buildMonthlyReportData(input: MonthlyReportInput): MonthlyReport
       continue;
     }
 
-    const t1 = calcDailyPeriodTotals({
-      logs: p1Logs,
-      meta: parseDailyPeriodMeta(p1Sum?.notes),
-      specialAmount: p1Sum?.specialAmount || 0,
-      advanceAmount: p1Adv,
-    });
-    const t2 = calcDailyPeriodTotals({
-      logs: p2Logs,
-      meta: parseDailyPeriodMeta(p2Sum?.notes),
-      specialAmount: p2Sum?.specialAmount || 0,
-      advanceAmount: p2Adv,
-    });
+    const t1 = p1NightOnly
+      ? calcNightGuardOnlyTotals(rawP1Meta, p1Adv)
+      : calcDailyPeriodTotals({
+          logs: p1Logs,
+          meta: parseDailyPeriodMeta(p1Sum?.notes),
+          specialAmount: p1Sum?.specialAmount || 0,
+          advanceAmount: p1Adv,
+        });
+    const t2 = p2NightOnly
+      ? calcNightGuardOnlyTotals(rawP2Meta, p2Adv)
+      : calcDailyPeriodTotals({
+          logs: p2Logs,
+          meta: parseDailyPeriodMeta(p2Sum?.notes),
+          specialAmount: p2Sum?.specialAmount || 0,
+          advanceAmount: p2Adv,
+        });
 
     if (
       p1Logs.length === 0 &&
@@ -445,7 +469,7 @@ export function buildMonthlyReportData(input: MonthlyReportInput): MonthlyReport
       .filter((a) => a.employeeId === emp.id && a.advanceDate.startsWith(monthKey))
       .reduce((s, a) => s + (Number(a.amount) || 0), 0);
     const t = calcMonthlyPeriodTotals({
-      basePay: emp.basePay,
+      basePay: resolveEmployeeBasePayForMonth(emp, monthKey, salaryReviews),
       meta,
       specialAmount: sumRow?.specialAmount || 0,
       advanceAmount: adv,
@@ -475,10 +499,19 @@ export function buildMonthlyReportData(input: MonthlyReportInput): MonthlyReport
     fleetLogs: monthFleet,
     employees,
     periodSummaries,
+    ledgerEntries: ledger,
+    categories,
   });
   const activeExcavators = excSummary.machines.filter(
-    (m) => m.workedDays > 0 || m.rentalTotal > 0 || m.driverOtAmount > 0 || m.driverTotal > 0,
+    (m) =>
+      m.workedDays > 0 ||
+      m.rentalTotal > 0 ||
+      m.ownerAdvanceTotal > 0 ||
+      m.driverOtAmount > 0 ||
+      m.driverTotal > 0,
   );
+  const monthlyExcavators = activeExcavators.filter((m) => m.billingCycle !== 'half_month');
+  const halfMonthExcavators = activeExcavators.filter((m) => m.billingCycle === 'half_month');
 
   const assetById = new Map(fleetAssets.map((a) => [a.id, a]));
   const truckDailyMap = new Map<string, MonthlyTruckDailySummaryRow>();
@@ -491,7 +524,7 @@ export function buildMonthlyReportData(input: MonthlyReportInput): MonthlyReport
     const truckName = asset?.name || log.assetNameSnapshot || log.assetId;
     const fallbackRate = asset?.dailyRate || Number(log.dailyRateSnapshot) || 0;
 
-    if (meta.kind === 'excavator_daily') {
+    if (meta.kind === 'excavator_daily' || meta.kind === 'excavator_owner_advance') {
       continue;
     } else if (meta.kind === 'truck_daily') {
       const half = getFleetLogHalf(log);
@@ -555,7 +588,7 @@ export function buildMonthlyReportData(input: MonthlyReportInput): MonthlyReport
 
   // --- 3. Fuel Details ---
   const fuelPurchases: MonthlyFuelPurchaseReportRow[] = mergedMonthLedger
-    .filter(isFuelEntry)
+    .filter((e) => isFuelEntry(e) && Number(e.amount) > 0)
     .slice()
     .sort(byDateAsc)
     .map((entry) => {
@@ -581,6 +614,7 @@ export function buildMonthlyReportData(input: MonthlyReportInput): MonthlyReport
     .filter(
       (e) =>
         e.entryType === 'expense' &&
+        Number(e.amount) > 0 &&
         !isFuelEntry(e) &&
         e.source !== 'payroll' &&
         e.source !== 'fleet',
@@ -619,7 +653,7 @@ export function buildMonthlyReportData(input: MonthlyReportInput): MonthlyReport
 
   // --- 5. Team Expenses Report (A, B, A และ B) ---
   const allExpenseEntries = mergedMonthLedger
-    .filter((e) => e.entryType === 'expense')
+    .filter((e) => e.entryType === 'expense' && Number(e.amount) > 0)
     .slice()
     .sort(byDateAsc);
 
@@ -747,6 +781,10 @@ export function buildMonthlyReportData(input: MonthlyReportInput): MonthlyReport
     },
     fleetDetails: {
       excavators: activeExcavators,
+      monthlyExcavators,
+      halfMonthExcavators,
+      partsItems: excSummary.unassignedParts,
+      partsDeduction: excSummary.totals.partsDeduction,
       truckDailyRows: [...truckDailyMap.values()],
       truckTripRows,
       generalFleetRows,

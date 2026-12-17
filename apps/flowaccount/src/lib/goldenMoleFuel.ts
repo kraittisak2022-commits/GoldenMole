@@ -554,10 +554,16 @@ export interface GoldenMoleFuelPurchaseSyncPlan {
   stats: GoldenMoleFuelPurchaseSyncStats;
 }
 
+export const GM_FUEL_MIN_UNPRICED_STOCK_IN_LITERS = 50;
+
 export function isGoldenMoleFuelStockInRow(row: GoldenMoleFuelDbRow): boolean {
   if (row.category !== 'Fuel' || row.type !== 'Expense') return false;
   if (String(row.sub_category ?? '').trim() !== FUEL_STOCK_IN_SUB) return false;
-  return rowToLiters(row) > 0;
+  const liters = rowToLiters(row);
+  if (liters <= 0) return false;
+  const hasPrice = Number(row.amount) > 0 || Number(row.unit_price) > 0;
+  if (!hasPrice && liters < GM_FUEL_MIN_UNPRICED_STOCK_IN_LITERS) return false;
+  return true;
 }
 
 function resolvePriorFuelPaidBy(

@@ -20,10 +20,18 @@ import {
 import { periodKey, type PayHalf } from './workSchedule';
 
 export const GOLDENMOLE_SYNC_MIN_MONTH_KEY = '2026-11';
+export const GOLDENMOLE_SEPT_PARTIAL_MONTH_KEY = '2026-09';
 export const GM_WORK_LOG_ID_PREFIX = 'wlog-gm-';
 export const GM_ADVANCE_ID_PREFIX = 'adv-gm-';
 export const GM_EMPLOYEE_ID_PREFIX = 'emp-gm-';
 export const GM_SUMMARY_ID_PREFIX = 'wps-gm-';
+
+export function canSyncGoldenMolePayrollMonth(monthKey: string): boolean {
+  return (
+    isMonthKey(monthKey) &&
+    (monthKey >= GOLDENMOLE_SYNC_MIN_MONTH_KEY || monthKey === GOLDENMOLE_SEPT_PARTIAL_MONTH_KEY)
+  );
+}
 
 export type GoldenMoleSyncMode = 'auto' | 'force';
 
@@ -486,7 +494,7 @@ export function buildGoldenMoleMonthSyncPlan(input: {
   const { monthKey } = input;
   const mode: GoldenMoleSyncMode = input.mode || 'auto';
 
-  if (!isMonthKey(monthKey) || monthKey < GOLDENMOLE_SYNC_MIN_MONTH_KEY) {
+  if (!canSyncGoldenMolePayrollMonth(monthKey)) {
     return {
       newEmployees: [],
       workLogsToUpsert: [],
@@ -505,6 +513,10 @@ export function buildGoldenMoleMonthSyncPlan(input: {
     };
   }
 
+  const isSecondHalfOnlyMonth = monthKey === GOLDENMOLE_SEPT_PARTIAL_MONTH_KEY;
+  const isAllowedSyncDate = (ymd: string): boolean =>
+    ymd.startsWith(monthKey) && (!isSecondHalfOnlyMonth || halfForDate(ymd) === '16-end');
+
   const gmById = new Map<string, GoldenMoleEmployeeRow>();
   for (const gm of input.gmEmployees) {
     const id = String(gm.id ?? '').trim();
@@ -520,7 +532,7 @@ export function buildGoldenMoleMonthSyncPlan(input: {
       const span = Math.max(1, Math.ceil(Number(tx.leave_days ?? 1)));
       let touchesMonth = false;
       for (let i = 0; i < span; i += 1) {
-        if (addDaysYmd(baseDate, i).startsWith(monthKey)) {
+        if (isAllowedSyncDate(addDaysYmd(baseDate, i))) {
           touchesMonth = true;
           break;
         }
@@ -530,7 +542,7 @@ export function buildGoldenMoleMonthSyncPlan(input: {
       }
       continue;
     }
-    if (!baseDate.startsWith(monthKey)) continue;
+    if (!isAllowedSyncDate(baseDate)) continue;
     if (tx.category === 'Labor') {
       collectTxEmployeeIds(tx).forEach((id) => activeGmIds.add(id));
     } else if (tx.category === 'Vehicle' && tx.driver_id) {
@@ -594,7 +606,7 @@ export function buildGoldenMoleMonthSyncPlan(input: {
       const span = Math.max(1, Math.ceil(Number(tx.leave_days ?? 1)));
       for (let offset = 0; offset < span; offset += 1) {
         const d = addDaysYmd(baseDate, offset);
-        if (!d.startsWith(monthKey)) continue;
+        if (!isAllowedSyncDate(d)) continue;
         for (const gmId of empIds) {
           if (nightWatchGmIds.has(gmId)) continue;
           const faEmp = matchedByGmId.get(gmId);
@@ -608,7 +620,7 @@ export function buildGoldenMoleMonthSyncPlan(input: {
       continue;
     }
 
-    if (!baseDate.startsWith(monthKey)) continue;
+    if (!isAllowedSyncDate(baseDate)) continue;
 
     // 2. Labor Attendance (+ optional special_amount or night-watch role)
     if (isLaborWorkTx(tx)) {
@@ -926,14 +938,29 @@ export function buildGoldenMoleMonthSyncPlan(input: {
         )
         .sort((a, b) => b.periodKey.localeCompare(a.periodKey))[0];
 
-      const priorMeta = parseMonthlyPeriodMeta(priorMonthly?.notes);
+      const subsequentMonthly = !priorMonthly
+        ? input.allPeriodSummaries
+            .filter(
+              (s) =>
+                s.employeeId === emp.id &&
+                s.periodKey.endsWith(':monthly') &&
+                s.periodKey > mPeriodKey,
+            )
+            .sort((a, b) => a.periodKey.localeCompare(b.periodKey))[0]
+        : undefined;
+
+      const refMonthly = priorMonthly ?? subsequentMonthly;
+      const refMeta = parseMonthlyPeriodMeta(refMonthly?.notes);
+      const inheritExcluded = !priorMonthly && Boolean(subsequentMonthly && isPeriodSummaryExcluded(subsequentMonthly));
       const seededNotes = serializeMonthlyPeriodMeta({
-        position: priorMeta.position,
-        positionAllowance: priorMeta.positionAllowance,
+        position: refMeta.position,
+        positionAllowance: refMeta.positionAllowance,
         otAmount: gmExtra?.otAmount || 0,
         otherIncome: gmExtra?.specialAmount || 0,
-        paidBy: priorMeta.paidBy ?? null,
-        paymentMethod: priorMeta.paymentMethod ?? null,
+        paidBy: refMeta.paidBy ?? null,
+        paymentMethod: refMeta.paymentMethod ?? null,
+        ...(refMeta.directPaid ? { directPaid: true } : {}),
+        ...(inheritExcluded ? { excluded: true } : {}),
         note: '',
       });
 
@@ -946,7 +973,7 @@ export function buildGoldenMoleMonthSyncPlan(input: {
         advanceAmount: 0,
         notes: seededNotes,
       });
-      monthlySeededCount += 1;
+      if (!inheritExcluded) monthlySeededCount += 1;
       continue;
     }
 

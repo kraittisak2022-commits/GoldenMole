@@ -579,4 +579,142 @@ describe('goldenMolePayroll', () => {
       excluded: false,
     });
   });
+
+  it('syncs 2026-09 strictly for 16–30 Sep daily work/leave/advances, blocks 2026-10, and seeds 2026-09:monthly from 2026-10:monthly', () => {
+    const txs: GoldenMolePayrollTxRow[] = [
+      // P1 Sep (must be skipped)
+      {
+        id: 'tx-sep05-work',
+        date: '2026-09-05',
+        category: 'Labor',
+        sub_category: 'Attendance',
+        labor_status: 'Work',
+        employee_ids: ['gm-air'],
+      },
+      {
+        id: 'tx-sep05-adv',
+        date: '2026-09-05',
+        category: 'Labor',
+        sub_category: 'Advance',
+        labor_status: 'Advance',
+        advance_amount: 1000,
+        employee_ids: ['gm-air'],
+      },
+      // Cross-half leave Sep 15..16 (2 days) -> only Sep 16 should be recorded
+      {
+        id: 'tx-sep15-leave',
+        date: '2026-09-15',
+        category: 'Leave',
+        sub_category: 'Personal',
+        labor_status: 'Leave',
+        employee_ids: ['gm-song'],
+        leave_days: 2,
+      },
+      // P2 Sep (must be synced)
+      {
+        id: 'tx-sep18-work',
+        date: '2026-09-18',
+        category: 'Labor',
+        sub_category: 'Attendance',
+        labor_status: 'Work',
+        employee_ids: ['gm-air'],
+      },
+      {
+        id: 'tx-sep20-adv',
+        date: '2026-09-20',
+        category: 'Labor',
+        sub_category: 'Advance',
+        labor_status: 'Advance',
+        advance_amount: 1500,
+        employee_ids: ['gm-air'],
+      },
+    ];
+
+    const octMonthlySummaries: FaWorkPeriodSummary[] = [
+      {
+        id: 'wps-oct-m01',
+        periodKey: '2026-10:monthly',
+        employeeId: 'emp-oct-m01',
+        paid: true,
+        specialAmount: 0,
+        advanceAmount: 0,
+        notes: serializeMonthlyPeriodMeta({
+          position: 'บริหาร',
+          positionAllowance: 20000,
+          otAmount: 0,
+          otherIncome: 0,
+          paidBy: 'AB',
+          note: '',
+        }),
+      },
+      {
+        id: 'wps-oct-m05-excl',
+        periodKey: '2026-10:monthly',
+        employeeId: 'emp-oct-m05',
+        paid: false,
+        specialAmount: 0,
+        advanceAmount: 0,
+        notes: serializeMonthlyPeriodMeta({
+          position: '',
+          positionAllowance: 0,
+          otAmount: 0,
+          otherIncome: 0,
+          excluded: true,
+          note: '',
+        }),
+      },
+    ];
+
+    // 2026-10 must remain completely protected
+    const octPlan = buildGoldenMoleMonthSyncPlan({
+      monthKey: '2026-10',
+      gmEmployees: SAMPLE_GM_EMPLOYEES,
+      faEmployees: SAMPLE_FA_EMPLOYEES,
+      transactions: [{ ...txs[3], date: '2026-10-18' }],
+      existingWorkLogs: [],
+      existingMonthSummaries: [],
+      allPeriodSummaries: octMonthlySummaries,
+      existingAdvances: [],
+    });
+    expect(octPlan.workLogsToUpsert).toHaveLength(0);
+    expect(octPlan.summariesToUpsert).toHaveLength(0);
+
+    // 2026-09 syncs only 16..30 daily items + seeds monthly from 2026-10
+    const sepPlan = buildGoldenMoleMonthSyncPlan({
+      monthKey: '2026-09',
+      gmEmployees: SAMPLE_GM_EMPLOYEES,
+      faEmployees: SAMPLE_FA_EMPLOYEES,
+      transactions: txs,
+      existingWorkLogs: [],
+      existingMonthSummaries: [],
+      allPeriodSummaries: octMonthlySummaries,
+      existingAdvances: [],
+    });
+
+    expect(sepPlan.workLogsToUpsert.map((l) => `${l.workDate}:${l.employeeId}:${l.notes}`)).toEqual(
+      expect.arrayContaining(['2026-09-16:emp-oct-w08:ลา', '2026-09-18:emp-oct-w02:']),
+    );
+    expect(sepPlan.workLogsToUpsert.some((l) => l.workDate < '2026-09-16')).toBe(false);
+    expect(sepPlan.advancesToUpsert).toHaveLength(1);
+    expect(sepPlan.advancesToUpsert[0]).toMatchObject({
+      advanceDate: '2026-09-20',
+      employeeId: 'emp-oct-w02',
+      amount: 1500,
+    });
+
+    const sepM01 = sepPlan.summariesToUpsert.find(
+      (s) => s.periodKey === '2026-09:monthly' && s.employeeId === 'emp-oct-m01',
+    )!;
+    expect(parseMonthlyPeriodMeta(sepM01.notes)).toMatchObject({
+      position: 'บริหาร',
+      positionAllowance: 20000,
+      paidBy: 'AB',
+      excluded: false,
+    });
+
+    const sepM05 = sepPlan.summariesToUpsert.find(
+      (s) => s.periodKey === '2026-09:monthly' && s.employeeId === 'emp-oct-m05',
+    )!;
+    expect(parseMonthlyPeriodMeta(sepM05.notes).excluded).toBe(true);
+  });
 });

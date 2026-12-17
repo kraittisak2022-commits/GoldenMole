@@ -55,6 +55,10 @@ vi.mock('../data/salaryAdvances', () => ({
   listSalaryAdvances: (...args: unknown[]) => listSalaryAdvances(...args),
 }));
 
+vi.mock('../data/salaryReviews', () => ({
+  listEmployeeSalaryReviews: () => Promise.resolve([]),
+}));
+
 vi.mock('../data/fleetAssets', () => ({
   listFleetAssets: (...args: unknown[]) => listFleetAssets(...args),
 }));
@@ -210,8 +214,27 @@ describe('ReportsPage printable monthly reports', () => {
       expect(screen.getByRole('heading', { name: /รายงานรวมรายจ่ายทั้งหมดประจำเดือน/i })).toBeInTheDocument();
     });
 
+    expect(screen.getByTestId('report-header-period')).toHaveTextContent('1 – 31 สิงหาคม 2569');
+    expect(screen.getByTestId('report-header-period')).not.toHaveTextContent(
+      'สิงหาคม 2569 (1 – 31 สิงหาคม 2569)',
+    );
+    expect(screen.getByTestId('report-header-meta')).toHaveTextContent('ฝ่ายบัญชี');
+
     expect(screen.getAllByText('31,000').length).toBeGreaterThan(0);
     expect(screen.getByText(/สามหมื่นหนึ่งพันบาทถ้วน/)).toBeInTheDocument();
+    expect(screen.queryByText('รายรับในสมุดบัญชีประจำเดือน')).not.toBeInTheDocument();
+    expect(
+      screen.queryByText('รายจ่ายที่บันทึกในสมุดบัญชี (รวมเงินเดือน/น้ำมัน)'),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText('คงเหลือในสมุดบัญชีประจำเดือน (รับ − จ่าย)'),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText('ผู้จัดทำรายงาน')).not.toBeInTheDocument();
+    expect(screen.queryByText('ผู้ตรวจสอบบัญชี')).not.toBeInTheDocument();
+    expect(screen.queryByText('ผู้อนุมัติ')).not.toBeInTheDocument();
+    expect(
+      screen.getByText(/หัก อะไหล่รถแมคโคจากบัญชีบริษัท \(รวม 0 รายการ\)/),
+    ).toBeInTheDocument();
     expect(
       screen.getByRole('heading', {
         name: /4\.2 รายการค่าใช้จ่ายทั่วไปแยกตามหมวดหมู่ \(เรียงตามวันที่ครบทุกรายการ\)/i,
@@ -242,6 +265,11 @@ describe('ReportsPage printable monthly reports', () => {
     });
 
     await user.click(screen.getByRole('tab', { name: /2\.\s*รายจ่ายแยกทีม/i }));
+
+    expect(screen.getByTestId('report-header-period')).toHaveTextContent('1 – 31 สิงหาคม 2569');
+    expect(screen.getByTestId('report-header-period')).not.toHaveTextContent(
+      'สิงหาคม 2569 (1 – 31 สิงหาคม 2569)',
+    );
 
     // Team A = 4,500; Team B = 3,200; Team AB = 17,000 (half = 8,500)
     // Net share A = 4,500 + 8,500 = 13,000
@@ -290,5 +318,128 @@ describe('ReportsPage printable monthly reports', () => {
     expect(
       screen.getByRole('heading', { name: /รายงานรายจ่ายแยกตามทีม \(ทีม A · ทีม B · ทีม A และ B\)/i }),
     ).toBeInTheDocument();
+  });
+
+  it('allows switching print page orientation between A4 portrait and A4 landscape', async () => {
+    const user = userEvent.setup();
+
+    render(
+      <MemoryRouter initialEntries={['/reports?month=2026-08']}>
+        <ReportsPage />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /รายงานรวมรายจ่ายทั้งหมดประจำเดือน/i })).toBeInTheDocument();
+    });
+
+    const portraitBtn = screen.getByRole('button', { name: 'แนวตั้ง (A4)' });
+    const landscapeBtn = screen.getByRole('button', { name: 'แนวนอน (A4)' });
+    expect(portraitBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(landscapeBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(document.querySelector('style[data-reports-page-size="portrait"]')?.textContent).toContain(
+      'size: A4 portrait',
+    );
+
+    await user.click(landscapeBtn);
+    expect(landscapeBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(portraitBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(document.querySelector('style[data-reports-page-size="landscape"]')?.textContent).toContain(
+      'size: A4 landscape',
+    );
+
+    await user.click(portraitBtn);
+    expect(portraitBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(document.querySelector('style[data-reports-page-size="portrait"]')?.textContent).toContain(
+      'size: A4 portrait',
+    );
+  });
+
+  it('separates monthly sand-yard excavators from พ่อหลวงพูล SDLG (E6210H) in Section 2.1 and deducts อะไหล่รถแมคโค in the sand-yard table', async () => {
+    listCategories.mockResolvedValue([
+      { id: FUEL_CATEGORY_ID, name: 'น้ำมันรถ', kind: 'expense', archived: false, sortOrder: 10 },
+      { id: 'cat-excavator-parts', name: 'อะไหล่รถแมคโค', kind: 'expense', archived: false, sortOrder: 230 },
+    ]);
+    listFleetAssets.mockResolvedValue([
+      { id: 'fleet-exc-golden', name: 'SK200-8 (น้องโกลเด้น)', dailyRate: 3800, inactive: false },
+      { id: 'fleet-exc-sdlg', name: 'พ่อหลวงพูล SDLG (E6210H)', dailyRate: 4000, inactive: false },
+    ]);
+    listFleetLogs.mockResolvedValue([
+      {
+        id: 'flog-exc-oct-golden',
+        workDate: '2026-10-03',
+        assetId: 'fleet-exc-golden',
+        driverName: encodeFleetLogMeta({ kind: 'excavator_daily', driver: 'ลุงสมจิตร', driverWage: 700 }),
+        workDays: 1,
+        otAmount: 0,
+        incomeAmount: 0,
+        totalCost: 3800,
+        dailyRateSnapshot: 3800,
+        assetNameSnapshot: 'SK200-8 (น้องโกลเด้น)',
+      },
+      {
+        id: 'flog-exc-oct-sdlg',
+        workDate: '2026-10-05',
+        assetId: 'fleet-exc-sdlg',
+        driverName: encodeFleetLogMeta({ kind: 'excavator_daily', driver: 'พี่นิก', driverWage: 700 }),
+        workDays: 1,
+        otAmount: 0,
+        incomeAmount: 0,
+        totalCost: 4000,
+        dailyRateSnapshot: 4000,
+        assetNameSnapshot: 'พ่อหลวงพูล SDLG (E6210H)',
+      },
+    ]);
+    listWorkLogs.mockResolvedValue([]);
+    listAllWorkPeriodSummaries.mockResolvedValue([]);
+    listLedgerEntries.mockResolvedValue([
+      {
+        id: 'led-part-1',
+        date: '2026-10-10',
+        description: 'การ์ดรถแมคโคร',
+        categoryId: 'cat-excavator-parts',
+        entryType: 'expense',
+        quantity: 1,
+        amount: 1000,
+        source: 'manual',
+      },
+      {
+        id: 'led-part-2',
+        date: '2026-10-12',
+        description: 'จาระบีตราจระเข้',
+        categoryId: 'cat-excavator-parts',
+        entryType: 'expense',
+        quantity: 1,
+        amount: 800,
+        source: 'manual',
+      },
+    ]);
+
+    render(
+      <MemoryRouter initialEntries={['/reports?month=2026-10']}>
+        <ReportsPage />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /รายงานรวมรายจ่ายทั้งหมดประจำเดือน/i })).toBeInTheDocument();
+    });
+
+    const sandYardTable = screen.getByRole('table', {
+      name: 'ตารางสรุปรถขุดแม็คโครรายเดือน (ท่าทราย)',
+    });
+    expect(sandYardTable).toHaveTextContent('SK200-8 (น้องโกลเด้น)');
+    expect(sandYardTable).not.toHaveTextContent('พ่อหลวงพูล SDLG (E6210H)');
+    expect(sandYardTable).toHaveTextContent('หัก อะไหล่รถแมคโคจากบัญชีบริษัท (รวม 2 รายการ)');
+    expect(sandYardTable).toHaveTextContent('-1,800');
+    expect(sandYardTable).toHaveTextContent('2,000'); // net rental 3,800 - 1,800 = 2,000
+    expect(sandYardTable).toHaveTextContent('2,700'); // total cost 2,000 + 700 driver = 2,700
+
+    const halfMonthTable = screen.getByRole('table', {
+      name: 'ตารางสรุปตัดรอบครึ่งเดือน พ่อหลวงพูล SDLG (E6210H)',
+    });
+    expect(halfMonthTable).toHaveTextContent('งวดที่ 1 (วันที่ 1–15');
+    expect(halfMonthTable).toHaveTextContent('4,000');
+    expect(halfMonthTable).toHaveTextContent('4,700');
   });
 });

@@ -1,4 +1,4 @@
-import { ArrowDownLeft, ArrowUpRight, Calendar, Users, Wallet } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, Calendar, Users } from 'lucide-react';
 import type { PaidByTotals } from '../lib/ledgerPaidBy';
 import type { CategoryKind } from '../types';
 import { formatMoney } from '../types';
@@ -8,6 +8,7 @@ type Props = {
   filterCategoryName?: string | null;
   filterCategoryKind?: CategoryKind | null;
   filterPayerLabel?: string | null;
+  searchQuery?: string | null;
   count: number;
   income: number;
   expense: number;
@@ -21,6 +22,7 @@ export default function LedgerSummaryStrip({
   filterCategoryName,
   filterCategoryKind,
   filterPayerLabel,
+  searchQuery,
   count,
   income,
   expense,
@@ -29,28 +31,8 @@ export default function LedgerSummaryStrip({
   paidByTotals,
 }: Props) {
   const isExpenseOnlyCategory = filterCategoryKind === 'expense' && income === 0;
-  const netBalance = income - expense;
   const hasPaidByBreakdown =
     paidByTotals.A > 0 || paidByTotals.B > 0 || paidByTotals.AB > 0;
-
-  const netTone =
-    netBalance > 0
-      ? {
-          card: 'border-emerald-200/80 bg-emerald-50/50',
-          icon: 'text-emerald-600',
-          value: 'text-emerald-800',
-        }
-      : netBalance < 0
-        ? {
-            card: 'border-rose-200/80 bg-rose-50/50',
-            icon: 'text-rose-600',
-            value: 'text-rose-700',
-          }
-        : {
-            card: 'border-border bg-white',
-            icon: 'text-muted',
-            value: 'text-ink',
-          };
 
   return (
     <section
@@ -59,10 +41,10 @@ export default function LedgerSummaryStrip({
         hasPaidByBreakdown ? 'grid items-stretch gap-4 lg:grid-cols-12' : ''
       }`}
     >
-      {/* Left: Filter scope + Income / Expense / Net KPI tiles */}
+      {/* Left: Filter scope + Income / Expense KPI tiles */}
       <div
         aria-label="สรุปยอดรวมตามตัวกรอง"
-        className={`flex flex-col justify-between gap-3 rounded-lg border border-border bg-slate-50/70 p-3.5 ${
+        className={`flex flex-col gap-3 rounded-lg border border-border bg-slate-50/70 p-3.5 ${
           hasPaidByBreakdown ? 'lg:col-span-7' : 'w-full'
         }`}
       >
@@ -80,7 +62,12 @@ export default function LedgerSummaryStrip({
                 ผู้จ่าย: {filterPayerLabel}
               </span>
             ) : null}
-            {!filterCategoryName && !filterPayerLabel ? (
+            {searchQuery ? (
+              <span className="rounded-full bg-sky-50 px-2.5 py-0.5 text-xs font-medium text-sky-900 ring-1 ring-inset ring-sky-200">
+                ค้นหา: &ldquo;{searchQuery}&rdquo;
+              </span>
+            ) : null}
+            {!filterCategoryName && !filterPayerLabel && !searchQuery ? (
               <span className="rounded-full bg-white/80 px-2 py-0.5 text-xs text-muted ring-1 ring-inset ring-border/70">
                 ทุกหมวดหมู่
               </span>
@@ -111,48 +98,32 @@ export default function LedgerSummaryStrip({
             </span>
           </div>
         ) : (
-          <div className="grid gap-2.5 sm:grid-cols-3">
+          <div className="grid flex-1 gap-2.5 sm:grid-cols-2">
             <div
               aria-label="ยอดรายรับ"
-              className="rounded-md border border-emerald-200/70 bg-white px-3 py-2.5"
+              className="flex flex-col justify-center rounded-md border border-emerald-200/70 bg-white px-4 py-3"
             >
               <p className="flex items-center gap-1.5 text-xs font-medium text-muted">
                 <ArrowDownLeft size={14} className="shrink-0 text-emerald-600" aria-hidden />
                 รายรับ
               </p>
-              <p className="mt-1 whitespace-nowrap text-base font-semibold tabular-nums text-emerald-700 xl:text-lg">
+              <p className="mt-1 whitespace-nowrap text-lg font-semibold tabular-nums text-emerald-700 xl:text-xl">
                 {formatMoney(income)}
-                <span className="ml-1 text-xs font-normal text-muted">บาท</span>
+                <span className="ml-1.5 text-xs font-normal text-muted">บาท</span>
               </p>
             </div>
 
             <div
               aria-label="ยอดรายจ่าย"
-              className="rounded-md border border-rose-200/70 bg-white px-3 py-2.5"
+              className="flex flex-col justify-center rounded-md border border-rose-200/70 bg-white px-4 py-3"
             >
               <p className="flex items-center gap-1.5 text-xs font-medium text-muted">
                 <ArrowUpRight size={14} className="shrink-0 text-rose-600" aria-hidden />
                 รายจ่าย
               </p>
-              <p className="mt-1 whitespace-nowrap text-base font-semibold tabular-nums text-rose-700 xl:text-lg">
+              <p className="mt-1 whitespace-nowrap text-lg font-semibold tabular-nums text-rose-700 xl:text-xl">
                 {formatMoney(expense)}
-                <span className="ml-1 text-xs font-normal text-muted">บาท</span>
-              </p>
-            </div>
-
-            <div
-              aria-label="ยอดคงเหลือสุทธิ"
-              className={`rounded-md border px-3 py-2.5 ${netTone.card}`}
-            >
-              <p className="flex items-center gap-1.5 text-xs font-medium text-muted">
-                <Wallet size={14} className={`shrink-0 ${netTone.icon}`} aria-hidden />
-                {excludedAdvanceCount > 0 ? 'สมดุลบัญชี' : 'คงเหลือสุทธิ'}
-              </p>
-              <p
-                className={`mt-1 whitespace-nowrap text-base font-bold tabular-nums xl:text-lg ${netTone.value}`}
-              >
-                {netBalance > 0 ? `+${formatMoney(netBalance)}` : formatMoney(netBalance)}
-                <span className="ml-1 text-xs font-normal text-muted">บาท</span>
+                <span className="ml-1.5 text-xs font-normal text-muted">บาท</span>
               </p>
             </div>
           </div>
@@ -166,7 +137,7 @@ export default function LedgerSummaryStrip({
             <span>
               ยังไม่รวมผู้สำรองจ่ายรอจ่ายคืน{' '}
               <strong className="font-semibold tabular-nums">{excludedAdvanceCount} รายการ</strong>{' '}
-              (จ่ายคืนแล้วจึงหักจากสมดุลบัญชี)
+              (จ่ายคืนแล้วจึงนับรวมในยอดรายจ่าย)
             </span>
             <span className="font-semibold tabular-nums">
               {formatMoney(excludedAdvanceAmount)} บาท

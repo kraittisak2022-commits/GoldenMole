@@ -67,7 +67,9 @@ describe('AppShell mobile header and Hamburger Drawer', () => {
     const links = within(drawer).getAllByRole('link');
     expect(links.map((el) => el.textContent?.trim())).toEqual([
       'แดชบอร์ด',
+      'บัญชีบริษัท',
       'รายรับ-รายจ่าย',
+      'เป๋าตัง',
       'โครงการ',
       'เงินเดือน',
       'ต้นทุนรถ',
@@ -75,6 +77,7 @@ describe('AppShell mobile header and Hamburger Drawer', () => {
       'เบิกสำรองจ่าย',
       'ซื้อขายที่ดิน',
       'สรุปรายรับ-จ่าย',
+      'ฝ่าย A และ B (ฝั่ง B)',
       'รายงาน',
       'ข้อมูลหลัก',
       'ประวัติการแก้ไข',

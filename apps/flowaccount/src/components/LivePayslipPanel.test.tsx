@@ -28,6 +28,10 @@ vi.mock('../data/salaryAdvances', () => ({
   listSalaryAdvances: (...args: unknown[]) => listSalaryAdvances(...args),
 }));
 
+vi.mock('../data/salaryReviews', () => ({
+  listEmployeeSalaryReviews: () => Promise.resolve([]),
+}));
+
 describe('LivePayslipPanel signature date and batch printing', () => {
   const employees: FaEmployee[] = [
     { id: 'emp-oct-w01', name: 'ลุงทองดี', type: 'daily', basePay: 500, inactive: false },
@@ -303,5 +307,48 @@ describe('LivePayslipPanel signature date and batch printing', () => {
       expect(screen.getByText('รายชื่อคนงาน')).toBeInTheDocument();
     });
     expect(screen.queryByText('รหัส / ลำดับ')).not.toBeInTheDocument();
+  });
+
+  it('keeps a day-excluded daily worker available in payslips with night-guard-only totals when they have night pay', async () => {
+    listWorkPeriodSummariesByMonth.mockResolvedValue([
+      {
+        id: 'wps-excluded-night',
+        periodKey: '2026-11:16-end',
+        employeeId: 'emp-oct-w01',
+        paid: false,
+        specialAmount: 500,
+        advanceAmount: 0,
+        notes: serializeDailyPeriodMeta({
+          otHours: 3,
+          otRate: 100,
+          otAmount: 300,
+          nightCount: 15,
+          nightRate: 200,
+          nightAmount: 3000,
+          nightListed: true,
+          excluded: true,
+          note: 'นอนเฝ้าท่าอย่างเดียว',
+        }),
+      },
+    ]);
+
+    render(
+      <LivePayslipPanel
+        initialMonthKey="2026-11"
+        initialMode="daily"
+        initialHalf="16-end"
+        initialEmployeeId="emp-oct-w01"
+        onError={vi.fn()}
+      />,
+    );
+
+    // Role shows คนนอนเฝ้าท่า and total earnings/net pay is 3,000 (daytime wage 500, OT 300, special 500 are excluded)
+    await waitFor(() => {
+      expect(screen.getByText('ผู้รับเงิน (ลุงทองดี)')).toBeInTheDocument();
+      expect(screen.getByText('คนนอนเฝ้าท่า')).toBeInTheDocument();
+      expect(screen.getByText('3,000 บาท')).toBeInTheDocument();
+    });
+    expect(screen.getAllByText('15 คืน').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText('0 วัน').length).toBeGreaterThanOrEqual(1);
   });
 });

@@ -511,4 +511,128 @@ describe('buildMonthlyReportData', () => {
     });
     expect(report.overview.payroll.totalEarnings).toBe(1000);
   });
+
+  it('separates monthly sand-yard excavators from half-month cutoff excavators and surfaces อะไหล่รถแมคโค deductions', () => {
+    const sdlgAsset: FaFleetAsset = {
+      id: 'fleet-exc-sdlg',
+      name: 'พ่อหลวงพูล SDLG (E6210H)',
+      dailyRate: 4000,
+      inactive: false,
+    };
+    const report = buildMonthlyReportData({
+      monthKey: '2026-10',
+      categories: [
+        ...categories,
+        { id: 'cat-excavator-parts', name: 'อะไหล่รถแมคโค', kind: 'expense', archived: false, sortOrder: 230 },
+      ],
+      employees,
+      workLogs: [],
+      periodSummaries: [],
+      advances: [],
+      fleetAssets: [...fleetAssets, sdlgAsset],
+      fleetLogs: [
+        ...fleetLogs,
+        {
+          id: 'flog-sdlg-p1',
+          workDate: '2026-10-05',
+          assetId: sdlgAsset.id,
+          driverName: encodeFleetLogMeta({ kind: 'excavator_daily', driver: 'พี่นิก', driverWage: 700 }),
+          workDays: 1,
+          otAmount: 0,
+          incomeAmount: 0,
+          totalCost: 4000,
+          dailyRateSnapshot: 4000,
+          assetNameSnapshot: sdlgAsset.name,
+        },
+      ],
+      ledger: [
+        {
+          id: 'led-part-1',
+          date: '2026-10-10',
+          description: 'จาระบีตราจระเข้',
+          categoryId: 'cat-excavator-parts',
+          entryType: 'expense',
+          quantity: 1,
+          amount: 1000,
+          source: 'manual',
+        },
+        {
+          id: 'led-gm-fuel-zero',
+          date: '2026-10-20',
+          description: 'รับเข้าถังหลัก (เว็บหลัก) (ดีเซล)',
+          categoryId: FUEL_CATEGORY_ID,
+          entryType: 'expense',
+          quantity: 2,
+          amount: 0,
+          paidBy: 'AB',
+          source: 'manual',
+          sourceId: encodeFuelMeta({ vendor: 'รับเข้าถังหลัก (เว็บหลัก)', fuelType: 'ดีเซล', liters: 2 }),
+        },
+      ],
+    });
+
+    expect(report.fleetDetails.monthlyExcavators.map((m) => m.asset.id)).toEqual(['fleet-exc-golden']);
+    expect(report.fleetDetails.halfMonthExcavators.map((m) => m.asset.id)).toEqual(['fleet-exc-sdlg']);
+    expect(report.fleetDetails.partsItems.map((p) => p.id)).toEqual(['led-part-1']);
+    expect(report.fleetDetails.partsDeduction).toBe(1000);
+    expect(report.overview.fleet.excavator.partsDeduction).toBe(1000);
+    expect(report.overview.fleet.excavator.totalDeduction).toBe(1000);
+    expect(report.fuelDetails.purchases).toHaveLength(0);
+    expect(report.overview.fuel.totalLiters).toBe(0);
+    expect(report.teamReport.itemsAB.find((i) => i.id === 'led-gm-fuel-zero')).toBeUndefined();
+  });
+
+  it('keeps night-guard pay for a day-excluded daily worker in monthly report details and overview', () => {
+    const report = buildMonthlyReportData({
+      monthKey: '2026-12',
+      ledger: [],
+      categories,
+      employees: [
+        { id: 'emp-na', name: 'พ่อนา', type: 'daily', basePay: 450, inactive: false },
+      ],
+      workLogs: [
+        { id: 'wl-na-p1', workDate: '2026-12-03', employeeId: 'emp-na', workDays: 1, amount: 450, otAmount: 0, notes: '' },
+      ],
+      periodSummaries: [
+        {
+          id: 'ps-na-p1',
+          periodKey: '2026-12:1-15',
+          employeeId: 'emp-na',
+          paid: true,
+          specialAmount: 100,
+          advanceAmount: 0,
+          notes: serializeDailyPeriodMeta({
+            otHours: 1,
+            otRate: 100,
+            otAmount: 100,
+            nightCount: 15,
+            nightRate: 200,
+            nightAmount: 3000,
+            nightListed: true,
+            excluded: true,
+            note: '',
+          }),
+        },
+      ],
+      advances: [],
+      fleetAssets: [],
+      fleetLogs: [],
+    });
+
+    expect(report.payrollDetails.dailyWorkers).toHaveLength(1);
+    expect(report.payrollDetails.dailyWorkers[0]).toMatchObject({
+      employeeId: 'emp-na',
+      p1Days: 0,
+      p2Days: 0,
+      totalDays: 0,
+      regularWage: 0,
+      otAmount: 0,
+      specialAmount: 0,
+      nightCount: 15,
+      nightAmount: 3000,
+      totalEarnings: 3000,
+      netPay: 3000,
+    });
+    expect(report.overview.payroll.totalEarnings).toBe(3000);
+  });
 });

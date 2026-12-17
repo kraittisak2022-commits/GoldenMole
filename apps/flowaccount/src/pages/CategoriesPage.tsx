@@ -91,8 +91,8 @@ export default function CategoriesPage() {
       const [c, ledgerRows, payrollRows, excavatorRows, hiddenMap] = await Promise.all([
         listCategories({ includeArchived: true }),
         listLedgerEntries(),
-        listPayrollLedgerEntries(),
-        listExcavatorLedgerEntries(),
+        listPayrollLedgerEntries({ paidOnly: true, includeDrivers: true, deductDailyAdvances: true }),
+        listExcavatorLedgerEntries({ rentalOnly: true, includeAllTrucks: true }),
         listMonthHiddenCategories(),
       ]);
       const syncRes = await syncAccruedPayerReimbursements({ categories: c }).catch(() => null);

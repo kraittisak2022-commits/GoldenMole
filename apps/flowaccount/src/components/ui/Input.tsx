@@ -1,4 +1,5 @@
 import { InputHTMLAttributes, forwardRef } from 'react';
+import ThaiDateInput from './ThaiDateInput';
 
 interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
   invalid?: boolean;
@@ -11,13 +12,18 @@ const HAS_PX_RE = /(?:^|\s)!?p(?:x)?-/;
 const HAS_PY_RE = /(?:^|\s)!?p(?:y)?-/;
 
 const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
-  { className = '', invalid = false, id, ...props },
+  { className = '', invalid = false, id, type, ...props },
   ref,
 ) {
+  if (type === 'date') {
+    return <ThaiDateInput ref={ref} id={id} className={className} invalid={invalid} {...props} />;
+  }
+
   return (
     <input
       ref={ref}
       id={id}
+      type={type}
       className={[
         HAS_WIDTH_RE.test(className) ? '' : 'w-full',
         HAS_MIN_H_RE.test(className) ? '' : 'min-h-11',

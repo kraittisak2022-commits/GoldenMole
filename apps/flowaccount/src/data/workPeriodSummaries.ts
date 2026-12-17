@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import { fetchAllSupabaseRows } from '../lib/supabasePagination';
 import type { FaWorkPeriodSummary } from '../types';
 import { newId } from '../types';
 
@@ -14,27 +15,32 @@ const map = (row: any): FaWorkPeriodSummary => ({
 });
 
 export async function listWorkPeriodSummaries(periodKey: string): Promise<FaWorkPeriodSummary[]> {
-  const { data, error } = await supabase
-    .from('fa_work_period_summaries')
-    .select('*')
-    .eq('period_key', periodKey);
-  if (error) throw new Error(error.message);
-  return (data || []).map(map);
+  const rows = await fetchAllSupabaseRows(() =>
+    supabase
+      .from('fa_work_period_summaries')
+      .select('*')
+      .eq('period_key', periodKey)
+      .order('id', { ascending: true }),
+  );
+  return rows.map(map);
 }
 
 export async function listWorkPeriodSummariesByMonth(monthKey: string): Promise<FaWorkPeriodSummary[]> {
-  const { data, error } = await supabase
-    .from('fa_work_period_summaries')
-    .select('*')
-    .like('period_key', `${monthKey}:%`);
-  if (error) throw new Error(error.message);
-  return (data || []).map(map);
+  const rows = await fetchAllSupabaseRows(() =>
+    supabase
+      .from('fa_work_period_summaries')
+      .select('*')
+      .like('period_key', `${monthKey}:%`)
+      .order('id', { ascending: true }),
+  );
+  return rows.map(map);
 }
 
 export async function listAllWorkPeriodSummaries(): Promise<FaWorkPeriodSummary[]> {
-  const { data, error } = await supabase.from('fa_work_period_summaries').select('*');
-  if (error) throw new Error(error.message);
-  return (data || []).map(map);
+  const rows = await fetchAllSupabaseRows(() =>
+    supabase.from('fa_work_period_summaries').select('*').order('id', { ascending: true }),
+  );
+  return rows.map(map);
 }
 
 export async function saveWorkPeriodSummary(input: {

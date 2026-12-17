@@ -32,9 +32,12 @@ export default function PayrollPage() {
   const { user } = useAuth();
   const [searchParams] = useSearchParams();
   const urlMonth = searchParams.get('month') || '';
+  const urlTab = searchParams.get('tab') || '';
   const initialMonthKey = isMonthKey(urlMonth) ? urlMonth : undefined;
 
-  const [mainTab, setMainTab] = useState<MainTab>('schedule');
+  const [mainTab, setMainTab] = useState<MainTab>(() =>
+    urlTab === 'advances' || urlTab === 'slips' ? urlTab : 'schedule',
+  );
   const [empReloadToken, setEmpReloadToken] = useState(0);
   const [slipTarget, setSlipTarget] = useState<{
     mode: SlipMode;

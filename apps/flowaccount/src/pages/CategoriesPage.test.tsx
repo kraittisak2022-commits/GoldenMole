@@ -240,6 +240,11 @@ describe('CategoriesPage category editing', () => {
     // Total expenses card = 1,200 (fuel) + 65,000 (payroll) = 66,200; 3 items
     expect(screen.getByText('66,200')).toBeInTheDocument();
     expect(screen.getByText('3 รายการ')).toBeInTheDocument();
+    expect(listPayrollLedgerEntries).toHaveBeenCalledWith({
+      paidOnly: true,
+      includeDrivers: true,
+      deductDailyAdvances: true,
+    });
   });
 
   it('hides month-excluded zero-entry categories in monthly mode while keeping them in yearly mode and restorable', async () => {

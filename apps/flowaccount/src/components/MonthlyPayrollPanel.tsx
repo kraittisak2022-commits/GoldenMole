@@ -282,6 +282,13 @@ export default function MonthlyPayrollPanel({
           <thead>
             <tr className="bg-slate-100 text-xs text-ink">
               <th className="px-2 py-2.5 text-center font-medium">ลำดับ</th>
+              <th className="px-2 py-2.5 text-center font-medium whitespace-nowrap">จ่ายแล้ว</th>
+              <th
+                className="px-2 py-2.5 text-center font-medium whitespace-nowrap"
+                title="ภายนอก/พี่กั้งจ่ายตรง ไม่หักยอดในหน้ารายรับ-รายจ่าย (ยังเก็บต้นทุนในหน้าบัญชีบริษัท)"
+              >
+                จ่ายตรง
+              </th>
               <th className="md:sticky md:left-0 md:z-10 bg-slate-100 px-3 py-2.5 font-medium">ชื่อ - สกุล</th>
               <th className="px-2 py-2.5 font-medium">ตำแหน่ง</th>
               <th className="px-2 py-2.5 text-right font-medium">เงินเดือนพื้นฐาน</th>
@@ -298,15 +305,41 @@ export default function MonthlyPayrollPanel({
             </tr>
           </thead>
           <tbody>
-            {rows.map(({ index, emp, meta, paymentMethod, totals }) => {
+            {rows.map(({ index, emp, summary, meta, paymentMethod, totals }) => {
               const paidByVal = meta.paidBy ?? '';
               const payMethodVal = paymentMethod ?? '';
               return (
                 <tr key={emp.id} className="border-t border-border hover:bg-slate-50/70">
                   <td className="px-2 py-2 text-center tabular-nums text-muted">{index}</td>
+                  <td className="px-2 py-2 text-center">
+                    <input
+                      type="checkbox"
+                      className="h-4 w-4 cursor-pointer accent-emerald-600 disabled:cursor-not-allowed disabled:opacity-50"
+                      disabled={busy}
+                      checked={!!summary?.paid}
+                      onChange={(e) => void onSaveSummary(emp, { paid: e.target.checked })}
+                      aria-label={`จ่ายแล้ว ${emp.name}`}
+                    />
+                  </td>
+                  <td className="px-2 py-2 text-center">
+                    <input
+                      type="checkbox"
+                      className="h-4 w-4 cursor-pointer accent-amber-600 disabled:cursor-not-allowed disabled:opacity-50"
+                      disabled={busy}
+                      checked={!!meta.directPaid}
+                      onChange={(e) => updateMeta(emp, meta, { directPaid: e.target.checked })}
+                      aria-label={`จ่ายตรง ${emp.name}`}
+                      title="ติ๊กเมื่อภายนอก/พี่กั้งจ่ายตรง (ไม่หักยอดในหน้ารายรับ-รายจ่าย แต่ยังเก็บต้นทุนในหน้าบัญชีบริษัท)"
+                    />
+                  </td>
                   <td className="md:sticky md:left-0 md:z-10 whitespace-nowrap bg-white px-3 py-2 font-medium text-ink">
                     <div className="flex items-center gap-2">
                       <span>{emp.name}</span>
+                      {meta.directPaid ? (
+                        <span className="inline-block rounded-full border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-800">
+                          จ่ายตรง
+                        </span>
+                      ) : null}
                       <button
                         type="button"
                         className="text-xs text-destructive hover:underline disabled:opacity-50"
@@ -466,7 +499,7 @@ export default function MonthlyPayrollPanel({
               );
             })}
             <tr className="border-t-2 border-border bg-orange-100/80 font-semibold text-ink">
-              <td className="px-3 py-2.5" colSpan={3}>
+              <td className="px-3 py-2.5" colSpan={5}>
                 รวมทั้งหมด ({employees.length} คน)
               </td>
               <td className="px-2 py-2.5 text-right tabular-nums">{formatMoney(grand.basePay)}</td>

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { listEmployees } from '../data/employees';
 import { listSalaryAdvances } from '../data/salaryAdvances';
+import { listEmployeeSalaryReviews } from '../data/salaryReviews';
 import { listWorkLogs } from '../data/workLogs';
 import { listWorkPeriodSummaries, listWorkPeriodSummariesByMonth } from '../data/workPeriodSummaries';
 import { bahtText } from '../lib/bahtText';
@@ -14,7 +15,9 @@ import {
 import {
   calcDailyPeriodTotals,
   calcMonthlyPeriodTotals,
+  calcNightGuardOnlyTotals,
   EMPLOYEE_PAYMENT_DEFAULT_PERIOD_KEY,
+  hasActiveNightGuardInSummary,
   isNightGuardOnlyEmployee,
   isPeriodSummaryExcluded,
   monthlyPeriodKey,
@@ -27,6 +30,7 @@ import {
   type MonthlyPeriodMeta,
   type MonthlyPeriodTotals,
 } from '../lib/payrollMeta';
+import { resolveEmployeeBasePayForMonth } from '../lib/salaryReviews';
 import {
   dateForDay,
   daysForHalf,
@@ -37,6 +41,7 @@ import {
 } from '../lib/workSchedule';
 import type {
   FaEmployee,
+  FaEmployeeSalaryReview,
   FaSalaryAdvance,
   FaWorkLog,
   FaWorkPeriodSummary,
@@ -121,7 +126,10 @@ function DailySlipSheet({
   pageBreakBefore: boolean;
 }) {
   const { emp, totals, meta, paymentMethod, offDays, periodLabel } = slip;
-  const roleLabel = isNightGuardOnlyEmployee(emp) ? 'คนนอนเฝ้าท่า' : EMPLOYEE_TYPE_LABEL[emp.type];
+  const roleLabel =
+    isNightGuardOnlyEmployee(emp) || meta.excluded
+      ? 'คนนอนเฝ้าท่า'
+      : EMPLOYEE_TYPE_LABEL[emp.type];
 
   return (
     <div
@@ -432,6 +440,7 @@ export default function LivePayslipPanel({
   );
 
   const [employees, setEmployees] = useState<FaEmployee[]>([]);
+  const [salaryReviews, setSalaryReviews] = useState<FaEmployeeSalaryReview[]>([]);
   const [allLogDates, setAllLogDates] = useState<string[]>([]);
   const [workLogs, setWorkLogs] = useState<FaWorkLog[]>([]);
   const [summaries, setSummaries] = useState<FaWorkPeriodSummary[]>([]);
@@ -467,14 +476,16 @@ export default function LivePayslipPanel({
   useEffect(() => {
     void (async () => {
       try {
-        const [emps, allLogs, payDefs] = await Promise.all([
+        const [emps, allLogs, payDefs, sRevs] = await Promise.all([
           listEmployees(),
           listWorkLogs(),
           typeof listWorkPeriodSummaries === 'function'
             ? listWorkPeriodSummaries(EMPLOYEE_PAYMENT_DEFAULT_PERIOD_KEY)
             : Promise.resolve([]),
+          listEmployeeSalaryReviews().catch(() => [] as FaEmployeeSalaryReview[]),
         ]);
         setEmployees(emps);
+        setSalaryReviews(sRevs);
         setPaymentDefaults(payDefs);
         const dates = allLogs.map((l) => l.workDate);
         setAllLogDates(dates);
@@ -523,26 +534,36 @@ export default function LivePayslipPanel({
     [mode, monthKey, half],
   );
 
-  const excludedInPeriodIds = useMemo(() => {
-    const set = new Set<string>();
+  const activePeriodSummaryByEmp = useMemo(() => {
+    const map = new Map<string, FaWorkPeriodSummary>();
     for (const s of summaries) {
-      if (s.periodKey === activePeriodKey && isPeriodSummaryExcluded(s)) {
-        set.add(s.employeeId);
+      if (s.periodKey === activePeriodKey) {
+        map.set(s.employeeId, s);
       }
     }
-    return set;
+    return map;
   }, [summaries, activePeriodKey]);
 
   const filteredEmployees = useMemo(
     () =>
       sortEmployeesDriversLast(
-        employees.filter(
-          (e) =>
-            !excludedInPeriodIds.has(e.id) &&
-            (mode === 'monthly' ? e.type === 'monthly' : e.type === 'daily' || e.type === 'daily_driver'),
-        ),
+        employees.filter((e) => {
+          const matchesMode =
+            mode === 'monthly'
+              ? e.type === 'monthly'
+              : e.type === 'daily' || e.type === 'daily_driver';
+          if (!matchesMode) return false;
+          const sumRow = activePeriodSummaryByEmp.get(e.id);
+          if (!isPeriodSummaryExcluded(sumRow)) return true;
+          // Independent night-guard roster: a worker removed from the daytime table still gets a night-guard payslip.
+          return (
+            mode === 'daily' &&
+            !isNightGuardOnlyEmployee(e) &&
+            hasActiveNightGuardInSummary(sumRow)
+          );
+        }),
       ),
-    [employees, excludedInPeriodIds, mode],
+    [employees, activePeriodSummaryByEmp, mode],
   );
 
   useEffect(() => {
@@ -574,12 +595,14 @@ export default function LivePayslipPanel({
 
   const allDailySlips = useMemo<DailySlipItem[]>(() => {
     if (mode !== 'daily') return [];
-    const pKey = periodKey(monthKey, half);
     const periodLabel = `งวดวันที่ ${dayNums[0] ?? 1} – ${dayNums[dayNums.length - 1] ?? 15} ${formatMonthLabel(monthKey)}`;
     return filteredEmployees.map((emp) => {
-      const empLogs = workLogs.filter((l) => l.employeeId === emp.id && periodDateSet.has(l.workDate));
-      const sumRow = summaries.find((s) => s.periodKey === pKey && s.employeeId === emp.id);
+      const sumRow = activePeriodSummaryByEmp.get(emp.id);
       const meta = parseDailyPeriodMeta(sumRow?.notes);
+      const dayExcluded = isPeriodSummaryExcluded(sumRow);
+      const empLogs = dayExcluded
+        ? []
+        : workLogs.filter((l) => l.employeeId === emp.id && periodDateSet.has(l.workDate));
       const paymentMethod = resolvePaymentMethod(
         meta.paymentMethod,
         paymentDefaultByEmployee.get(emp.id),
@@ -587,12 +610,14 @@ export default function LivePayslipPanel({
       const adv = advances
         .filter((a) => a.employeeId === emp.id && periodDateSet.has(a.advanceDate))
         .reduce((s, a) => s + (Number(a.amount) || 0), 0);
-      const totals = calcDailyPeriodTotals({
-        logs: empLogs,
-        meta,
-        specialAmount: sumRow?.specialAmount || 0,
-        advanceAmount: adv,
-      });
+      const totals = dayExcluded
+        ? calcNightGuardOnlyTotals(meta, meta.nightAmount > 0 ? adv : 0)
+        : calcDailyPeriodTotals({
+            logs: empLogs,
+            meta,
+            specialAmount: sumRow?.specialAmount || 0,
+            advanceAmount: adv,
+          });
       const offDays = Math.max(0, dayNums.length - totals.workedDays);
       return {
         emp,
@@ -608,10 +633,9 @@ export default function LivePayslipPanel({
     mode,
     filteredEmployees,
     monthKey,
-    half,
     workLogs,
     periodDateSet,
-    summaries,
+    activePeriodSummaryByEmp,
     paymentDefaultByEmployee,
     advances,
     dayNums,
@@ -642,14 +666,16 @@ export default function LivePayslipPanel({
       const adv = advances
         .filter((a) => a.employeeId === emp.id && a.advanceDate.startsWith(monthKey))
         .reduce((s, a) => s + (Number(a.amount) || 0), 0);
+      const effectiveBasePay = resolveEmployeeBasePayForMonth(emp, monthKey, salaryReviews);
+      const effectiveEmp = effectiveBasePay === emp.basePay ? emp : { ...emp, basePay: effectiveBasePay };
       const totals = calcMonthlyPeriodTotals({
-        basePay: emp.basePay,
+        basePay: effectiveBasePay,
         meta,
         specialAmount: sumRow?.specialAmount || 0,
         advanceAmount: adv,
       });
       return {
-        emp,
+        emp: effectiveEmp,
         totals,
         meta,
         paymentMethod,
@@ -657,7 +683,7 @@ export default function LivePayslipPanel({
         periodLabel,
       };
     });
-  }, [mode, filteredEmployees, monthKey, summaries, paymentDefaultByEmployee, advances]);
+  }, [mode, filteredEmployees, monthKey, summaries, paymentDefaultByEmployee, advances, salaryReviews]);
 
   const printableMonthlySlips = useMemo(() => {
     const active = allMonthlySlips.filter(

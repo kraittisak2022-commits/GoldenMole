@@ -12,6 +12,7 @@ const deleteLedgerEntry = vi.fn();
 const updateLedgerEntryPaidBy = vi.fn();
 const updateLedgerEntrySourceId = vi.fn();
 const updateLedgerEntryCategory = vi.fn();
+const updateLedgerEntryDescription = vi.fn();
 const listPayrollLedgerEntries = vi.fn();
 const updatePayrollLedgerPaidBy = vi.fn();
 const listExcavatorLedgerEntries = vi.fn();
@@ -25,6 +26,7 @@ const syncAccruedPayerReimbursements = vi.fn();
 const syncLedgerEntryToReimbursement = vi.fn();
 const detachOrDeleteLinkedReimbursement = vi.fn();
 const updateReimbursementCategory = vi.fn();
+const updateReimbursementDescription = vi.fn();
 const listCategories = vi.fn();
 const saveCategory = vi.fn();
 const updateCategory = vi.fn();
@@ -47,6 +49,7 @@ vi.mock('../data/ledger', () => ({
   updateLedgerEntryPaidBy: (...args: unknown[]) => updateLedgerEntryPaidBy(...args),
   updateLedgerEntrySourceId: (...args: unknown[]) => updateLedgerEntrySourceId(...args),
   updateLedgerEntryCategory: (...args: unknown[]) => updateLedgerEntryCategory(...args),
+  updateLedgerEntryDescription: (...args: unknown[]) => updateLedgerEntryDescription(...args),
 }));
 
 vi.mock('../data/payrollLedger', () => ({
@@ -76,6 +79,7 @@ vi.mock('../data/reimbursements', () => ({
   detachOrDeleteLinkedReimbursement: (...args: unknown[]) =>
     detachOrDeleteLinkedReimbursement(...args),
   updateReimbursementCategory: (...args: unknown[]) => updateReimbursementCategory(...args),
+  updateReimbursementDescription: (...args: unknown[]) => updateReimbursementDescription(...args),
 }));
 
 vi.mock('../data/categories', async () => {
@@ -141,6 +145,7 @@ describe('LedgerPage category management', () => {
     updateLedgerEntryPaidBy.mockReset();
     updateLedgerEntrySourceId.mockReset();
     updateLedgerEntryCategory.mockReset();
+    updateLedgerEntryDescription.mockReset();
     updatePayrollLedgerPaidBy.mockReset();
     updateExcavatorLedgerPaidBy.mockReset();
     listMonthHiddenCategories.mockImplementation(async () => ({ ...hiddenByMonthDb }));
@@ -159,6 +164,7 @@ describe('LedgerPage category management', () => {
     detachOrDeleteLinkedReimbursement.mockReset();
     detachOrDeleteLinkedReimbursement.mockResolvedValue(undefined);
     updateReimbursementCategory.mockReset();
+    updateReimbursementDescription.mockReset();
     hideCategoryForMonth.mockReset();
     hideCategoryForMonth.mockImplementation(async (mKey: string, catId: string) => {
       const cur = new Set(hiddenByMonthDb[mKey] || []);
@@ -440,7 +446,7 @@ describe('LedgerPage category management', () => {
     await user.click(screen.getByRole('button', { name: 'คัดลอกรายการ เติมน้ำมัน' }));
     const dialog = screen.getByRole('dialog', { name: 'คัดลอกเป็นรายการใหม่' });
 
-    expect(within(dialog).getByLabelText('วันที่')).toHaveValue('2026-08-05');
+    expect(within(dialog).getByLabelText('วันที่')).toHaveValue('05/08/2569');
     expect(within(dialog).getByLabelText('รายการ')).toHaveValue('เติมน้ำมัน');
     expect(within(dialog).getByLabelText('หมวดหมู่')).toHaveValue('cat-fuel');
 
@@ -480,7 +486,7 @@ describe('LedgerPage category management', () => {
       expect(writeText).toHaveBeenCalledTimes(1);
     });
     expect(writeText.mock.calls[0][0]).toContain('รายรับ-รายจ่าย · สิงหาคม 2569 (ทั้งหมด)');
-    expect(writeText.mock.calls[0][0]).toContain('1. 5/8/69 | [จ่าย] เติมน้ำมัน (น้ำมันรถ) = 1,200 บาท');
+    expect(writeText.mock.calls[0][0]).toContain('1. 05/08/2569 | [จ่าย] เติมน้ำมัน (น้ำมันรถ) = 1,200 บาท');
     expect(screen.getByRole('button', { name: 'คัดลอกแล้ว' })).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'คัดลอกตาราง (Excel)' }));
@@ -488,11 +494,11 @@ describe('LedgerPage category management', () => {
       expect(writeText).toHaveBeenCalledTimes(2);
     });
     expect(writeText.mock.calls[1][0]).toContain('วันที่\tรายการ\tหมวดหมู่\tประเภท\tจำนวน\tจำนวนเงิน\tผู้จ่าย\tฝ่าย');
-    expect(writeText.mock.calls[1][0]).toContain('5/8/69\tเติมน้ำมัน\tน้ำมันรถ\tจ่าย\t1\t1200\t\t');
+    expect(writeText.mock.calls[1][0]).toContain('05/08/2569\tเติมน้ำมัน\tน้ำมันรถ\tจ่าย\t1\t1200\t\t');
     expect(screen.getByRole('button', { name: 'คัดลอกตารางแล้ว' })).toBeInTheDocument();
   });
 
-  it('sorts month rows ascending from day 1 to end of month and formats dates as D/M/YY (1/10/69–31/10/69)', async () => {
+  it('sorts month rows ascending from day 1 to end of month and formats dates as dd/mm/yyyy BE (01/10/2569–31/10/2569)', async () => {
     entriesDb = [
       {
         id: 'led-31',
@@ -533,7 +539,7 @@ describe('LedgerPage category management', () => {
 
     const bodyRows = Array.from(document.querySelectorAll('tbody tr'));
     const dates = bodyRows.map((tr) => tr.querySelector('td')?.textContent);
-    expect(dates).toEqual(['1/10/69', '15/10/69', '31/10/69']);
+    expect(dates).toEqual(['01/10/2569', '15/10/2569', '31/10/2569']);
   });
 
   it('shows payer pulled from reimbursements, allows selecting payer on manual entries, and filters by payer', async () => {
@@ -689,7 +695,7 @@ describe('LedgerPage category management', () => {
 
     expect(screen.getByLabelText('ยอดรายรับ')).toHaveTextContent('50,000');
     expect(screen.getByLabelText('ยอดรายจ่าย')).toHaveTextContent('70,000');
-    expect(screen.getByLabelText('ยอดคงเหลือสุทธิ')).toHaveTextContent('-20,000');
+    expect(screen.queryByLabelText('ยอดคงเหลือสุทธิ')).not.toBeInTheDocument();
 
     const partyBox = screen.getByLabelText('สรุปรายจ่ายของฝ่าย');
     expect(within(partyBox).getByText('10,000')).toBeInTheDocument();
@@ -788,6 +794,7 @@ describe('LedgerPage category management', () => {
       expect(updatePayrollLedgerPaidBy).toHaveBeenCalledWith(
         expect.objectContaining({ sourceId: 'payroll-live:2026-08:1-15' }),
         'AB',
+        { includeDrivers: true, paidOnly: true },
       );
     });
 
@@ -802,6 +809,7 @@ describe('LedgerPage category management', () => {
       expect(updatePayrollLedgerPaidBy).toHaveBeenCalledWith(
         expect.objectContaining({ sourceId: 'payroll-live:2026-08:monthly:A' }),
         'B',
+        { includeDrivers: true, paidOnly: true },
       );
     });
 
@@ -964,10 +972,10 @@ describe('LedgerPage category management', () => {
     expect(screen.getByText('4 รายการ')).toBeInTheDocument();
     expect(screen.getByText('ซื้อของใช้ไซต์')).toBeInTheDocument();
 
-    // Account balance excludes unpaid 800 baht advance: expense = 1,200 + 450 = 1,650; net = 10,000 - 1,650 = +8,350
+    // Expenses exclude unpaid 800 baht advance: expense = 1,200 + 450 = 1,650 (no net balance tile shown)
     expect(screen.getByLabelText('ยอดรายรับ')).toHaveTextContent('10,000');
     expect(screen.getByLabelText('ยอดรายจ่าย')).toHaveTextContent('1,650');
-    expect(screen.getByLabelText('ยอดคงเหลือสุทธิ')).toHaveTextContent('+8,350');
+    expect(screen.queryByLabelText('ยอดคงเหลือสุทธิ')).not.toBeInTheDocument();
 
     // Note shows excluded unpaid advance count and amount
     const note = screen.getByLabelText('หมายเหตุยอดผู้สำรองจ่ายที่ยังไม่รวม');
@@ -1092,7 +1100,7 @@ describe('LedgerPage category management', () => {
     // ก้อปปี้ (2,200) + พี่กั้ง (5,000) = 7,200 INCLUDED in ยอดรายจ่าย; พี่เก๋ (400) EXCLUDED until repaid!
     expect(screen.getByLabelText('ยอดรายรับ')).toHaveTextContent('20,000');
     expect(screen.getByLabelText('ยอดรายจ่าย')).toHaveTextContent('7,200');
-    expect(screen.getByLabelText('ยอดคงเหลือสุทธิ')).toHaveTextContent('+12,800');
+    expect(screen.queryByLabelText('ยอดคงเหลือสุทธิ')).not.toBeInTheDocument();
 
     const note = screen.getByLabelText('หมายเหตุยอดผู้สำรองจ่ายที่ยังไม่รวม');
     expect(note).toHaveTextContent('1 รายการ');
@@ -1411,5 +1419,251 @@ describe('LedgerPage category management', () => {
     await user.click(screen.getByRole('button', { name: 'กรองเฉพาะโครงการ โครงการต้นสา' }));
     expect(screen.getByText('ค่าดินถมโครงการต้นสา')).toBeInTheDocument();
     expect(screen.queryByText('เติมน้ำมัน')).not.toBeInTheDocument();
+  });
+
+  it('searches items across all months by default to compare prices, supports narrowing to current month, includes unpaid advances in totals, and clears cleanly', async () => {
+    const user = userEvent.setup();
+    entriesDb = [
+      {
+        id: 'led-oct-pipe',
+        date: '2026-10-05',
+        description: 'ข้อต่อ PE 2 นิ้ว',
+        categoryId: 'cat-supplies',
+        entryType: 'expense',
+        quantity: 3,
+        amount: 26,
+        source: 'manual',
+        sourceId: 'payer:{"payerId":"payer-1","payerName":"ก้อปปี้"}',
+      },
+      {
+        id: 'led-nov-cement',
+        date: '2026-11-12',
+        description: 'ปูนซีเมนต์ 10 ถุง',
+        categoryId: 'cat-supplies',
+        entryType: 'expense',
+        quantity: 10,
+        amount: 1450,
+        source: 'manual',
+      },
+      {
+        id: 'led-dec-pipe',
+        date: '2026-12-01',
+        description: 'ข้อต่อ PE 2 นิ้ว (รอบสอง)',
+        categoryId: 'cat-supplies',
+        entryType: 'expense',
+        quantity: 5,
+        amount: 45,
+        source: 'manual',
+      },
+      {
+        id: 'led-dec-fuel',
+        date: '2026-12-02',
+        description: 'เติมน้ำมันรถ',
+        categoryId: 'cat-fuel',
+        entryType: 'expense',
+        quantity: 1,
+        amount: 1200,
+        source: 'manual',
+      },
+    ];
+
+    renderLedger('/ledger?month=2026-12');
+    await waitFor(() => {
+      expect(screen.getByText('ข้อต่อ PE 2 นิ้ว (รอบสอง)')).toBeInTheDocument();
+    });
+
+    // Without search query, only December rows are visible
+    expect(screen.queryByText('ข้อต่อ PE 2 นิ้ว')).not.toBeInTheDocument();
+    expect(screen.getByText('เติมน้ำมันรถ')).toBeInTheDocument();
+
+    // Type "ข้อต่อ PE" -> defaults to searching ALL months so both Dec and Oct prices show up (newest first)
+    const searchInput = screen.getByLabelText('ค้นหารายการ');
+    await user.type(searchInput, 'ข้อต่อ PE');
+
+    expect(screen.getByText('ข้อต่อ PE 2 นิ้ว (รอบสอง)')).toBeInTheDocument();
+    expect(screen.getByText('ข้อต่อ PE 2 นิ้ว')).toBeInTheDocument();
+    expect(screen.queryByText('เติมน้ำมันรถ')).not.toBeInTheDocument();
+    expect(screen.queryByText('ปูนซีเมนต์ 10 ถุง')).not.toBeInTheDocument();
+
+    // Newest date shown first across months (01/12/2569 before 05/10/2569)
+    const bodyRows = Array.from(document.querySelectorAll('tbody tr'));
+    expect(bodyRows.map((tr) => tr.querySelector('td')?.textContent)).toEqual(['01/12/2569', '05/10/2569']);
+
+    // Summary totals include unpaid-advance matches (45 + 26 = 71)
+    expect(screen.getByLabelText('ยอดรายจ่าย')).toHaveTextContent('71');
+    expect(screen.getByText('2 รายการ')).toBeInTheDocument();
+
+    // Toggle to "เฉพาะเดือนนี้" narrows to December only
+    await user.click(screen.getByRole('button', { name: 'เฉพาะเดือนนี้' }));
+    expect(screen.getByText('ข้อต่อ PE 2 นิ้ว (รอบสอง)')).toBeInTheDocument();
+    expect(screen.queryByText('ข้อต่อ PE 2 นิ้ว')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('ยอดรายจ่าย')).toHaveTextContent('45');
+
+    // Clear search button restores normal December table
+    await user.click(screen.getByRole('button', { name: 'ล้างคำค้นหา' }));
+    expect(searchInput).toHaveValue('');
+    expect(screen.getByText('เติมน้ำมันรถ')).toBeInTheDocument();
+  });
+
+  it('loads only paid payroll (including drivers with daily advances deducted) and excavator rentalOnly with all dump trucks (trips under ค่าขนส่ง)', async () => {
+    const user = userEvent.setup();
+    categoriesDb = [
+      ...categoriesDb,
+      { id: 'cat-shipping', name: 'ค่าขนส่ง', kind: 'expense', archived: false, sortOrder: 100 },
+      { id: 'cat-excavator-cost', name: 'ต้นทุนรถขุด', kind: 'expense', archived: false, sortOrder: 165 },
+    ];
+    excavatorDb = [
+      {
+        id: 'truck-paid-live-2026-08-1-15-fleet-truck-owen',
+        date: '2026-08-15',
+        description: 'ค่าเช่ารถดั๊ม รถโอเว่น (งวด 1–15) · 11 วัน',
+        categoryId: 'cat-excavator-cost',
+        entryType: 'expense',
+        quantity: 11,
+        amount: 33000,
+        paidBy: null,
+        source: 'fleet',
+        sourceId: 'truck-paid-live:2026-08:1-15:fleet-truck-owen',
+      },
+      {
+        id: 'truck-trip-live-flog-tt-1',
+        date: '2026-08-03',
+        description: 'ค่ารถดั๊มรายเที่ยว รถโอเว่น (ไทวัสดุเชียงใหม่) · 1 เที่ยว',
+        categoryId: 'cat-shipping',
+        entryType: 'expense',
+        quantity: 1,
+        amount: 5000,
+        paidBy: null,
+        source: 'fleet',
+        sourceId: 'truck-trip-live:flog-tt-1',
+      },
+    ];
+
+    renderLedger('/ledger?month=2026-08');
+    await waitFor(() => {
+      expect(screen.getByText('ค่าเช่ารถดั๊ม รถโอเว่น (งวด 1–15) · 11 วัน')).toBeInTheDocument();
+    });
+
+    expect(listPayrollLedgerEntries).toHaveBeenCalledWith({
+      paidOnly: true,
+      includeDrivers: true,
+      deductDailyAdvances: true,
+    });
+    expect(listExcavatorLedgerEntries).toHaveBeenCalledWith({
+      rentalOnly: true,
+      includeAllTrucks: true,
+    });
+    const tripCell = screen.getByText('ค่ารถดั๊มรายเที่ยว รถโอเว่น (ไทวัสดุเชียงใหม่) · 1 เที่ยว');
+    expect(tripCell).toBeInTheDocument();
+    expect(within(tripCell.closest('tr')!).getByText('ค่าขนส่ง')).toBeInTheDocument();
+
+    const dailyCell = screen.getByText('ค่าเช่ารถดั๊ม รถโอเว่น (งวด 1–15) · 11 วัน');
+    expect(within(dailyCell.closest('tr')!).getByText('ต้นทุนรถขุด')).toBeInTheDocument();
+
+    // Link points to trucks tab on FleetPage
+    const fleetLinks = screen.getAllByRole('link', { name: 'หน้าต้นทุนรถ →' });
+    expect(fleetLinks[0]).toHaveAttribute('href', '/fleet?month=2026-08&tab=trucks');
+
+    // Inline ฝ่าย update calls updateExcavatorLedgerPaidBy on derived truck rows
+    const partySelect = screen.getByLabelText(
+      'ฝ่าย ค่าเช่ารถดั๊ม รถโอเว่น (งวด 1–15) · 11 วัน',
+    ) as HTMLSelectElement;
+    await user.selectOptions(partySelect, 'AB');
+    await waitFor(() => {
+      expect(updateExcavatorLedgerPaidBy).toHaveBeenCalledWith(
+        expect.objectContaining({ sourceId: 'truck-paid-live:2026-08:1-15:fleet-truck-owen' }),
+        'AB',
+      );
+    });
+  });
+
+  it('allows renaming reimbursement item descriptions inline on บัญชีบริษัท and syncs back to fa_reimbursements', async () => {
+    const user = userEvent.setup();
+    reimbursementsDb = [
+      {
+        id: 'reimb-gsheet-1',
+        date: '2026-08-03',
+        payerId: 'payer-1',
+        payerName: 'ก้อปปี้',
+        description: 'ใบตัดเหล็ก 14 นิ้ว STANLEY รุ่น STA8011R ขนาด 355 x 2.8 x 25.4 มม.',
+        quantity: 4,
+        amount: 340,
+        status: 'pending',
+        approvedCategoryId: null,
+        ledgerEntryId: 'led-reimb-gsheet-1',
+      },
+    ];
+    entriesDb = [
+      ...entriesDb,
+      {
+        id: 'led-reimb-gsheet-1',
+        date: '2026-08-03',
+        description: 'ใบตัดเหล็ก 14 นิ้ว STANLEY รุ่น STA8011R ขนาด 355 x 2.8 x 25.4 มม.',
+        categoryId: 'cat-supplies',
+        entryType: 'expense',
+        quantity: 4,
+        amount: 340,
+        paidBy: 'AB',
+        source: 'reimbursement',
+        sourceId: 'reimb-gsheet-1',
+      },
+    ];
+
+    updateReimbursementDescription.mockImplementation(
+      async ({
+        id,
+        description,
+        ledgerEntryId,
+      }: {
+        id: string;
+        description: string;
+        ledgerEntryId?: string | null;
+      }) => {
+        reimbursementsDb = reimbursementsDb.map((r) =>
+          r.id === id ? { ...r, description } : r,
+        );
+        if (ledgerEntryId) {
+          entriesDb = entriesDb.map((e) => (e.id === ledgerEntryId ? { ...e, description } : e));
+        }
+        return reimbursementsDb.find((r) => r.id === id)!;
+      },
+    );
+
+    renderLedger('/ledger?month=2026-08');
+    await waitFor(() => {
+      expect(
+        screen.getByText('ใบตัดเหล็ก 14 นิ้ว STANLEY รุ่น STA8011R ขนาด 355 x 2.8 x 25.4 มม.'),
+      ).toBeInTheDocument();
+    });
+
+    await user.click(
+      screen.getByRole('button', {
+        name: 'แก้ไขชื่อ ใบตัดเหล็ก 14 นิ้ว STANLEY รุ่น STA8011R ขนาด 355 x 2.8 x 25.4 มม.',
+      }),
+    );
+
+    const renameInput = screen.getByLabelText('แก้ไขชื่อรายการ') as HTMLInputElement;
+    expect(renameInput.value).toBe(
+      'ใบตัดเหล็ก 14 นิ้ว STANLEY รุ่น STA8011R ขนาด 355 x 2.8 x 25.4 มม.',
+    );
+
+    await user.clear(renameInput);
+    await user.type(renameInput, 'ใบตัดเหล็ก 14 นิ้ว STANLEY');
+    await user.click(screen.getByRole('button', { name: 'บันทึกชื่อ' }));
+
+    await waitFor(() => {
+      expect(updateReimbursementDescription).toHaveBeenCalledWith({
+        id: 'reimb-gsheet-1',
+        description: 'ใบตัดเหล็ก 14 นิ้ว STANLEY',
+        ledgerEntryId: 'led-reimb-gsheet-1',
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('ใบตัดเหล็ก 14 นิ้ว STANLEY')).toBeInTheDocument();
+      expect(
+        screen.queryByText('ใบตัดเหล็ก 14 นิ้ว STANLEY รุ่น STA8011R ขนาด 355 x 2.8 x 25.4 มม.'),
+      ).not.toBeInTheDocument();
+    });
   });
 });

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import {
+  Banknote,
   BookOpen,
   ClipboardList,
   FileText,
@@ -11,10 +12,12 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
+  Scale,
   Tags,
   Truck,
   Users,
   Wallet,
+  WalletCards,
   X,
 } from 'lucide-react';
 import { useAuth } from '../auth/AuthProvider';
@@ -22,7 +25,9 @@ import Button from './ui/Button';
 
 const navItems = [
   { to: '/', label: 'แดชบอร์ด', icon: LayoutDashboard, end: true },
-  { to: '/ledger', label: 'รายรับ-รายจ่าย', icon: BookOpen },
+  { to: '/ledger', label: 'บัญชีบริษัท', icon: Banknote },
+  { to: '/company-ledger', label: 'รายรับ-รายจ่าย', icon: BookOpen },
+  { to: '/wallet', label: 'เป๋าตัง', icon: WalletCards },
   { to: '/projects', label: 'โครงการ', icon: FolderKanban },
   { to: '/payroll', label: 'เงินเดือน', icon: Wallet },
   { to: '/fleet', label: 'ต้นทุนรถ', icon: Truck },
@@ -30,6 +35,7 @@ const navItems = [
   { to: '/reimbursements', label: 'เบิกสำรองจ่าย', icon: ClipboardList },
   { to: '/land', label: 'ซื้อขายที่ดิน', icon: Landmark },
   { to: '/categories', label: 'สรุปรายรับ-จ่าย', icon: Tags },
+  { to: '/partner-b', label: 'ฝ่าย A และ B (ฝั่ง B)', icon: Scale },
   { to: '/reports', label: 'รายงาน', icon: FileText },
   { to: '/masters', label: 'ข้อมูลหลัก', icon: Users },
   { to: '/audit-logs', label: 'ประวัติการแก้ไข', icon: History },

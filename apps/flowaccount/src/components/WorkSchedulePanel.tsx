@@ -7,6 +7,7 @@ import {
   syncGoldenMolePayrollMonth,
 } from '../data/goldenMolePayroll';
 import { listSalaryAdvances, sumAdvancesByEmployee } from '../data/salaryAdvances';
+import { listEmployeeSalaryReviews } from '../data/salaryReviews';
 import { listWorkLogs, setWorkDayAmount } from '../data/workLogs';
 import {
   listWorkPeriodSummaries,
@@ -26,8 +27,10 @@ import {
   buildFullPeriodNightDays,
   calcDailyPeriodTotals,
   calcMonthlyPeriodTotals,
+  calcNightGuardOnlyTotals,
   DEFAULT_NIGHT_RATE,
   EMPLOYEE_PAYMENT_DEFAULT_PERIOD_KEY,
+  hasActiveNightGuardInSummary,
   isLeaveLog,
   isNightGuardOnlyEmployee,
   isPeriodSummaryExcluded,
@@ -45,6 +48,7 @@ import {
   type DailyPeriodMeta,
   type PayrollPaymentEntry,
 } from '../lib/payrollMeta';
+import { applySalaryReviewsForMonth } from '../lib/salaryReviews';
 import {
   buildAmountByEmployeeDate,
   dateForDay,
@@ -56,6 +60,7 @@ import {
 import type {
   EmployeeType,
   FaEmployee,
+  FaEmployeeSalaryReview,
   FaSalaryAdvance,
   FaWorkLog,
   FaWorkPeriodSummary,
@@ -175,6 +180,7 @@ export default function WorkSchedulePanel({
   reloadToken = 0,
 }: Props) {
   const [employees, setEmployees] = useState<FaEmployee[]>([]);
+  const [salaryReviews, setSalaryReviews] = useState<FaEmployeeSalaryReview[]>([]);
   const [allLogDates, setAllLogDates] = useState<string[]>([]);
   const [logs, setLogs] = useState<FaWorkLog[]>([]);
   const [monthSummaries, setMonthSummaries] = useState<FaWorkPeriodSummary[]>([]);
@@ -182,7 +188,9 @@ export default function WorkSchedulePanel({
   const [advances, setAdvances] = useState<FaSalaryAdvance[]>([]);
   const [monthKey, setMonthKey] = useState(() => initialMonthKey || currentMonthKey());
   const [monthResolved, setMonthResolved] = useState(!!initialMonthKey);
-  const [half, setHalf] = useState<PayHalf>('1-15');
+  const [half, setHalf] = useState<PayHalf>(() =>
+    initialMonthKey === '2026-09' ? '16-end' : '1-15',
+  );
   const [tab, setTab] = useState<ScheduleTab>('all_daily');
   const [includeMonthlyInPaymentSummary, setIncludeMonthlyInPaymentSummary] = useState(false);
   const [pendingTablePrint, setPendingTablePrint] = useState(false);
@@ -231,6 +239,7 @@ export default function WorkSchedulePanel({
     if (initialMonthKey && isMonthKey(initialMonthKey)) {
       setMonthKey(initialMonthKey);
       setMonthResolved(true);
+      if (initialMonthKey === '2026-09') setHalf('16-end');
     }
   }, [initialMonthKey]);
 
@@ -256,15 +265,17 @@ export default function WorkSchedulePanel({
         }
       }
 
-      const [emps, allLogs, allAdvs, payDefs] = await Promise.all([
+      const [emps, allLogs, allAdvs, payDefs, sRevs] = await Promise.all([
         listEmployees(),
         listWorkLogs(),
         listSalaryAdvances(),
         typeof listWorkPeriodSummaries === 'function'
           ? listWorkPeriodSummaries(EMPLOYEE_PAYMENT_DEFAULT_PERIOD_KEY)
           : Promise.resolve([]),
+        listEmployeeSalaryReviews().catch(() => [] as FaEmployeeSalaryReview[]),
       ]);
       setEmployees(emps);
+      setSalaryReviews(sRevs);
       paymentDefaultsRef.current = payDefs;
       setPaymentDefaults(payDefs);
       const dates = [...allLogs.map((l) => l.workDate), ...allAdvs.map((a) => a.advanceDate)];
@@ -325,7 +336,7 @@ export default function WorkSchedulePanel({
   }, [reload, reloadToken]);
 
   const monthOptions = useMemo(
-    () => collectMonthKeys([...allLogDates, '2026-11'], currentMonthKey()),
+    () => collectMonthKeys([...allLogDates, '2026-09', '2026-11'], currentMonthKey()),
     [allLogDates],
   );
 
@@ -379,8 +390,13 @@ export default function WorkSchedulePanel({
     [employees],
   );
   const allMonthlyEmployees = useMemo(
-    () => activeEmployees.filter((e) => e.type === 'monthly'),
-    [activeEmployees],
+    () =>
+      applySalaryReviewsForMonth(
+        activeEmployees.filter((e) => e.type === 'monthly'),
+        monthKey,
+        salaryReviews,
+      ),
+    [activeEmployees, monthKey, salaryReviews],
   );
   const monthlyEmployees = useMemo(
     () => allMonthlyEmployees.filter((e) => !isPeriodSummaryExcluded(monthlySummaryIndex.get(e.id))),
@@ -413,6 +429,10 @@ export default function WorkSchedulePanel({
   const excludedDailyEmployees = useMemo(
     () => allDailyEmployeesBase.filter((e) => isPeriodSummaryExcluded(halfSummaryIndex.get(e.id))),
     [allDailyEmployeesBase, halfSummaryIndex],
+  );
+  const excludedDailyEmployeeIds = useMemo(
+    () => new Set(excludedDailyEmployees.map((e) => e.id)),
+    [excludedDailyEmployees],
   );
   const visibleDailyEmployees = useMemo(() => {
     if (tab === 'daily') return allDailyEmployees.filter((e) => e.type === 'daily');
@@ -469,10 +489,34 @@ export default function WorkSchedulePanel({
     [allDailyEmployees, periodLogsByEmployee, halfSummaryIndex, paymentDefaultByEmployee, advanceByEmpHalf],
   );
 
+  const allDailyRowById = useMemo(
+    () => new Map(allDailyRowData.map((r) => [r.emp.id, r])),
+    [allDailyRowData],
+  );
+
   const nightGuardRowData = useMemo<NightGuardRowData[]>(() => {
-    const extraEmployees = [...monthlyEmployees, ...nightGuardOnlyEmployees].filter(
-      (emp) => !isPeriodSummaryExcluded(halfSummaryIndex.get(emp.id)),
-    );
+    // Keep night-guard roster independent from daytime worker removal:
+    // excluded daily/driver workers stay available & preserve their night-guard rows.
+    const dailyAndExcludedNightRows: NightGuardRowData[] = allDailyEmployeesBase.map((emp) => {
+      const existingRow = allDailyRowById.get(emp.id);
+      if (existingRow) return existingRow;
+      const summary = halfSummaryIndex.get(emp.id);
+      const meta = parseDailyPeriodMeta(summary?.notes);
+      const paymentMethod = resolvePaymentMethod(
+        meta.paymentMethod,
+        paymentDefaultByEmployee.get(emp.id),
+      );
+      const advance = meta.nightAmount > 0 ? advanceByEmpHalf.get(emp.id) || 0 : 0;
+      const totals = calcNightGuardOnlyTotals(meta, advance);
+      return { emp, summary, meta, paymentMethod, totals };
+    });
+    const extraEmployees = [
+      ...monthlyEmployees,
+      ...excludedMonthlyEmployees.filter((emp) =>
+        hasActiveNightGuardInSummary(halfSummaryIndex.get(emp.id)),
+      ),
+      ...nightGuardOnlyEmployees,
+    ].filter((emp) => !isPeriodSummaryExcluded(halfSummaryIndex.get(emp.id)));
     const extraRows: NightGuardRowData[] = extraEmployees.map((emp) => {
       const summary = halfSummaryIndex.get(emp.id);
       const meta = parseDailyPeriodMeta(summary?.notes);
@@ -480,35 +524,46 @@ export default function WorkSchedulePanel({
         meta.paymentMethod,
         paymentDefaultByEmployee.get(emp.id),
       );
-      const totals = calcDailyPeriodTotals({
-        logs: EMPTY_LOGS,
-        meta,
-        specialAmount: 0,
-        advanceAmount: 0,
-      });
+      const totals = calcNightGuardOnlyTotals(meta, 0);
       return { emp, summary, meta, paymentMethod, totals };
     });
-    return [...allDailyRowData, ...extraRows];
+    return [...dailyAndExcludedNightRows, ...extraRows];
   }, [
-    allDailyRowData,
+    allDailyEmployeesBase,
+    allDailyRowById,
     monthlyEmployees,
+    excludedMonthlyEmployees,
     nightGuardOnlyEmployees,
     halfSummaryIndex,
     paymentDefaultByEmployee,
+    advanceByEmpHalf,
   ]);
 
-  const extraNightGuardAmount = useMemo(
-    () =>
-      nightGuardRowData.reduce(
-        (sum, row) =>
-          row.emp.type === 'monthly' || isNightGuardOnlyEmployee(row.emp)
-            ? sum + row.totals.nightAmount
-            : sum,
-        0,
-      ),
-    [nightGuardRowData],
+  const isSeparateNightGuardRow = useCallback(
+    (emp: FaEmployee) =>
+      emp.type === 'monthly' ||
+      isNightGuardOnlyEmployee(emp) ||
+      excludedDailyEmployeeIds.has(emp.id),
+    [excludedDailyEmployeeIds],
   );
-  const kpiExtraNight = tab === 'all_daily' || tab === 'daily' ? extraNightGuardAmount : 0;
+
+  const extraNightGuardSummary = useMemo(() => {
+    let amount = 0;
+    let advance = 0;
+    for (const row of nightGuardRowData) {
+      if (!isSeparateNightGuardRow(row.emp)) continue;
+      if (row.totals.nightAmount <= 0) continue;
+      amount += row.totals.nightAmount;
+      advance += row.totals.advanceAmount;
+    }
+    return {
+      amount: Math.round(amount * 100) / 100,
+      advance: Math.round(advance * 100) / 100,
+    };
+  }, [nightGuardRowData, isSeparateNightGuardRow]);
+  const kpiExtraNight = tab === 'all_daily' || tab === 'daily' ? extraNightGuardSummary.amount : 0;
+  const kpiExtraNightAdvance =
+    tab === 'all_daily' || tab === 'daily' ? extraNightGuardSummary.advance : 0;
 
   const nightGuardKpis = useMemo(() => {
     let activeCount = 0;
@@ -539,12 +594,30 @@ export default function WorkSchedulePanel({
     };
   }, [nightGuardRowData]);
 
+  /**
+   * When the separate night-guard table is shown under the daily table, night money
+   * (ค่าคนนอน) lives in that table only — the daily table's รวมเงินได้/จ่ายสุทธิ show
+   * wage + OT + special only. On tabs without the night table, keep it in the row.
+   */
+  const separateNightTable = tab === 'all_daily' || tab === 'daily';
+
   const dailyRowData = useMemo(() => {
-    if (tab === 'all_daily') return allDailyRowData;
-    return allDailyRowData
-      .filter((row) => row.emp.type === tab)
-      .map((row, idx) => ({ ...row, index: idx + 1 }));
-  }, [allDailyRowData, tab]);
+    const rows =
+      tab === 'all_daily'
+        ? allDailyRowData
+        : allDailyRowData
+            .filter((row) => row.emp.type === tab)
+            .map((row, idx) => ({ ...row, index: idx + 1 }));
+    return rows.map((row) => {
+      const night = separateNightTable ? row.totals.nightAmount : 0;
+      return {
+        ...row,
+        excludedNightAmount: night,
+        tableEarnings: Math.round((row.totals.totalEarnings - night) * 100) / 100,
+        tableNetPay: Math.round((row.totals.netPay - night) * 100) / 100,
+      };
+    });
+  }, [allDailyRowData, tab, separateNightTable]);
 
   const dailyPaymentEntries = useMemo<PayrollPaymentEntry[]>(() => {
     const entries: PayrollPaymentEntry[] = allDailyRowData.map((row) => ({
@@ -561,8 +634,7 @@ export default function WorkSchedulePanel({
     }));
 
     for (const row of nightGuardRowData) {
-      const isExtraNight = row.emp.type === 'monthly' || isNightGuardOnlyEmployee(row.emp);
-      if (!isExtraNight) continue;
+      if (!isSeparateNightGuardRow(row.emp)) continue;
       if (row.totals.nightAmount <= 0 && !isNightGuardOnlyEmployee(row.emp)) continue;
       entries.push({
         key: `night:${row.emp.id}`,
@@ -572,14 +644,14 @@ export default function WorkSchedulePanel({
         periodKind: 'daily',
         paymentMethod: row.paymentMethod ?? null,
         totalEarnings: row.totals.nightAmount,
-        advanceAmount: 0,
-        netPay: row.totals.nightAmount,
+        advanceAmount: row.totals.advanceAmount,
+        netPay: row.totals.netPay,
         paid: !!row.summary?.paid,
       });
     }
 
     return entries;
-  }, [allDailyRowData, nightGuardRowData]);
+  }, [allDailyRowData, nightGuardRowData, isSeparateNightGuardRow]);
 
   const monthlyPaymentEntries = useMemo<PayrollPaymentEntry[]>(
     () =>
@@ -651,8 +723,7 @@ export default function WorkSchedulePanel({
     });
 
     for (const row of nightGuardRowData) {
-      const isExtraNight = row.emp.type === 'monthly' || isNightGuardOnlyEmployee(row.emp);
-      if (!isExtraNight) continue;
+      if (!isSeparateNightGuardRow(row.emp)) continue;
       if (row.totals.nightAmount <= 0 && !isNightGuardOnlyEmployee(row.emp)) continue;
       const effectiveNightDays =
         row.meta.nightDays && Object.keys(row.meta.nightDays).length > 0
@@ -679,8 +750,8 @@ export default function WorkSchedulePanel({
         nightAmount: row.totals.nightAmount,
         specialAmount: 0,
         totalEarnings: row.totals.nightAmount,
-        advanceAmount: 0,
-        netPay: row.totals.nightAmount,
+        advanceAmount: row.totals.advanceAmount,
+        netPay: row.totals.netPay,
         paymentMethod: row.paymentMethod ?? null,
         paid: !!row.summary?.paid,
         note: row.meta.note,
@@ -688,7 +759,7 @@ export default function WorkSchedulePanel({
     }
 
     return rows;
-  }, [allDailyRowData, nightGuardRowData, logIndex, dayNums, monthKey]);
+  }, [allDailyRowData, nightGuardRowData, isSeparateNightGuardRow, logIndex, dayNums, monthKey]);
 
   const printableMonthlyRows = useMemo<PrintableMonthlyWorkerRow[]>(
     () =>
@@ -824,6 +895,9 @@ export default function WorkSchedulePanel({
     let advanceAmount = 0;
     let totalEarnings = 0;
     let netPay = 0;
+    let tableEarnings = 0;
+    let tableNetPay = 0;
+    let excludedNightAmount = 0;
 
     for (const row of dailyRowData) {
       const byDate = logIndex.get(row.emp.id);
@@ -842,6 +916,9 @@ export default function WorkSchedulePanel({
       advanceAmount += row.totals.advanceAmount;
       totalEarnings += row.totals.totalEarnings;
       netPay += row.totals.netPay;
+      tableEarnings += row.tableEarnings;
+      tableNetPay += row.tableNetPay;
+      excludedNightAmount += row.excludedNightAmount;
     }
     return {
       perDay,
@@ -856,6 +933,9 @@ export default function WorkSchedulePanel({
       advanceAmount,
       totalEarnings,
       netPay,
+      tableEarnings: Math.round(tableEarnings * 100) / 100,
+      tableNetPay: Math.round(tableNetPay * 100) / 100,
+      excludedNightAmount: Math.round(excludedNightAmount * 100) / 100,
     };
   }, [dailyRowData, dayNums, logIndex, monthKey]);
 
@@ -864,6 +944,7 @@ export default function WorkSchedulePanel({
     setSyncMessage('');
     setMonthKey(value);
     setMonthResolved(true);
+    if (value === '2026-09') setHalf('16-end');
   };
 
   const handleManualSync = async () => {
@@ -1024,10 +1105,18 @@ export default function WorkSchedulePanel({
       : half === '1-15'
         ? `งวด 1 (วันที่ 1–15 ${formatMonthLabel(monthKey)})`
         : `งวด 2 (วันที่ 16–${lastDay} ${formatMonthLabel(monthKey)})`;
+    const hasNightGuard =
+      !isMonthly &&
+      !isNightGuardOnlyEmployee(emp) &&
+      hasActiveNightGuardInSummary(halfSummaryIndex.get(emp.id));
     const ok = window.confirm(
-      `ลบรายชื่อ "${emp.name}" ออกจาก${periodLabel} เท่านั้น?\n(${
-        isMonthly ? 'เดือนอื่นจะไม่ถูกลบ' : 'งวดอื่นและเดือนอื่นจะไม่ถูกลบ'
-      } และสามารถดึงรายชื่อกลับมาได้ภายหลัง)`,
+      hasNightGuard
+        ? `ลบรายชื่อ "${emp.name}" ออกจากตารางคนทำงานใน${periodLabel} เท่านั้น?\n(รายชื่อและยอดค่าคนนอนในตารางคนนอนเฝ้าท่าจะยังคงอยู่ และสามารถดึงรายชื่อกลับมาในตารางคนทำงานได้ภายหลัง)`
+        : `ลบรายชื่อ "${emp.name}" ออกจาก${periodLabel} เท่านั้น?\n(${
+            isMonthly
+              ? 'เดือนอื่นจะไม่ถูกลบ'
+              : 'งวดอื่นและเดือนอื่นจะไม่ถูกลบ และไม่กระทบตารางคนนอนเฝ้าท่า'
+          } และสามารถดึงรายชื่อกลับมาได้ภายหลัง)`,
     );
     if (!ok) return;
     setBusy(true);
@@ -1342,7 +1431,7 @@ export default function WorkSchedulePanel({
         nightCount,
         nightAmount,
         nightListed: curMeta.nightListed || Boolean(normalizedDays),
-        excluded: false,
+        excluded: isNightGuardOnlyEmployee(emp) ? false : curMeta.excluded,
       };
       const optimisticSummary: FaWorkPeriodSummary = {
         id:
@@ -1525,7 +1614,7 @@ export default function WorkSchedulePanel({
         ...(input.nightDays ? { nightDays: input.nightDays } : {}),
         ...(nextPaymentMethod ? { paymentMethod: nextPaymentMethod } : {}),
         nightListed: true,
-        excluded: false,
+        excluded: isNightGuardOnlyEmployee(targetEmp) ? false : curMeta.excluded,
       };
       await saveWorkPeriodSummary({
         id: current && !current.id.startsWith('optimistic-') ? current.id : undefined,
@@ -2143,7 +2232,7 @@ export default function WorkSchedulePanel({
             <Card className="p-3">
               <p className="text-xs text-muted">รวมเบิกล่วงหน้า</p>
               <p className="mt-1 text-lg font-semibold tabular-nums text-ink">
-                {formatMoney(tableTotals.advanceAmount)}
+                {formatMoney(tableTotals.advanceAmount + kpiExtraNightAdvance)}
               </p>
             </Card>
             <Card className="border-orange-200 bg-orange-50 p-3">
@@ -2152,7 +2241,8 @@ export default function WorkSchedulePanel({
                 {formatMoney(tableTotals.totalEarnings + kpiExtraNight)}
               </p>
               <p className="text-xs text-muted">
-                จ่ายสุทธิหลังหักเบิก {formatMoney(tableTotals.netPay + kpiExtraNight)} · รายเดือน{' '}
+                จ่ายสุทธิหลังหักเบิก{' '}
+                {formatMoney(tableTotals.netPay + kpiExtraNight - kpiExtraNightAdvance)} · รายเดือน{' '}
                 {formatMoney(kpis.monthlyEarnings)}
               </p>
             </Card>
@@ -2230,7 +2320,8 @@ export default function WorkSchedulePanel({
                   </tr>
                 </thead>
                 <tbody onMouseLeave={() => handleHoverDay(null)}>
-                  {dailyRowData.map(({ index, emp, summary, meta, paymentMethod, totals }) => {
+                  {dailyRowData.map(
+                    ({ index, emp, summary, meta, paymentMethod, totals, tableEarnings, tableNetPay, excludedNightAmount }) => {
                     const byDate = logIndex.get(emp.id);
                     const payMethodVal = paymentMethod ?? '';
                     return (
@@ -2368,11 +2459,25 @@ export default function WorkSchedulePanel({
                         <td className="px-1.5 py-1.5 text-right tabular-nums text-muted">
                           {totals.advanceAmount > 0 ? formatMoney(totals.advanceAmount) : '—'}
                         </td>
-                        <td className="bg-sky-50/50 px-2 py-1.5 text-right tabular-nums font-semibold text-ink">
-                          {formatMoney(totals.totalEarnings)}
+                        <td
+                          className="bg-sky-50/50 px-2 py-1.5 text-right tabular-nums font-semibold text-ink"
+                          title={
+                            excludedNightAmount > 0
+                              ? `ไม่รวมค่าคนนอน ${formatMoney(excludedNightAmount)} บาท (อยู่ในตารางคนนอนเฝ้าท่า)`
+                              : undefined
+                          }
+                        >
+                          {formatMoney(tableEarnings)}
                         </td>
-                        <td className="bg-emerald-50/50 px-2 py-1.5 text-right tabular-nums font-semibold text-ink">
-                          {formatMoney(totals.netPay)}
+                        <td
+                          className="bg-emerald-50/50 px-2 py-1.5 text-right tabular-nums font-semibold text-ink"
+                          title={
+                            excludedNightAmount > 0
+                              ? `ไม่รวมค่าคนนอน ${formatMoney(excludedNightAmount)} บาท (อยู่ในตารางคนนอนเฝ้าท่า)`
+                              : undefined
+                          }
+                        >
+                          {formatMoney(tableNetPay)}
                         </td>
                         <td className="px-1 py-1">
                           <select
@@ -2426,7 +2531,8 @@ export default function WorkSchedulePanel({
                         </td>
                       </tr>
                     );
-                  })}
+                    },
+                  )}
                   <tr className="border-t-2 border-border bg-orange-100 font-semibold text-ink">
                     <td className="md:sticky md:left-0 md:z-10 bg-orange-100 px-2 py-2" colSpan={4}>
                       รวมทั้งหมด ({dailyRowData.length} คน)
@@ -2442,9 +2548,15 @@ export default function WorkSchedulePanel({
                     <td className="px-1.5 py-2 text-right tabular-nums">{formatMoney(tableTotals.otAmount)}</td>
                     <td className="px-1.5 py-2 text-right tabular-nums">{formatMoney(tableTotals.specialAmount)}</td>
                     <td className="px-1.5 py-2 text-right tabular-nums">{formatMoney(tableTotals.advanceAmount)}</td>
-                    <td className="px-2 py-2 text-right tabular-nums">{formatMoney(tableTotals.totalEarnings)}</td>
-                    <td className="px-2 py-2 text-right tabular-nums">{formatMoney(tableTotals.netPay)}</td>
-                    <td colSpan={3} />
+                    <td className="px-2 py-2 text-right tabular-nums">{formatMoney(tableTotals.tableEarnings)}</td>
+                    <td className="px-2 py-2 text-right tabular-nums">{formatMoney(tableTotals.tableNetPay)}</td>
+                    <td colSpan={3} className="px-2 py-2 text-[11px] font-normal text-muted">
+                      {tableTotals.excludedNightAmount + kpiExtraNight > 0
+                        ? `ไม่รวมค่าคนนอน ${formatMoney(
+                            Math.round((tableTotals.excludedNightAmount + kpiExtraNight) * 100) / 100,
+                          )} บาท (ดูตารางคนนอนเฝ้าท่าด้านล่าง)`
+                        : null}
+                    </td>
                   </tr>
                 </tbody>
               </table>

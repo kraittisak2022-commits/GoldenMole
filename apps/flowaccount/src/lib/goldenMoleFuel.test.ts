@@ -387,6 +387,21 @@ describe('GoldenMole fuel month gates & StockIn purchase sync plan', () => {
         }),
       ),
     ).toBe(false);
+    // Tiny unpriced tank test/calibration StockIn (e.g. 2 L, 0 Baht on 2026-11-20) must be ignored
+    expect(
+      isGoldenMoleFuelStockInRow(
+        makeDbRow({
+          id: '1795161691664_fuel_in',
+          date: '2026-11-20',
+          sub_category: 'StockIn',
+          fuel_movement: 'stock_in',
+          fuel_tank: 'main',
+          quantity: 2,
+          amount: 0,
+          unit_price: null,
+        }),
+      ),
+    ).toBe(false);
   });
 
   it('skips months before 2026-11 without producing any writes or deletes', () => {

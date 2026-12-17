@@ -124,6 +124,8 @@ export interface MonthlyPeriodMeta {
   otherIncome: number;
   paidBy?: LedgerPaidBy | null;
   paymentMethod?: PayrollPaymentMethod | null;
+  /** When true, salary is paid directly outside the company cashbook (จ่ายตรง) so /company-ledger omits it while /ledger keeps full cost. */
+  directPaid?: boolean;
   excluded?: boolean;
   note: string;
 }
@@ -144,6 +146,18 @@ export function isPeriodSummaryExcluded(
   } catch {
     return false;
   }
+}
+
+/**
+ * Returns true when a half-period summary has active night-guard participation
+ * (recorded nights, night pay, or explicit inclusion in the night-guard roster).
+ */
+export function hasActiveNightGuardInSummary(
+  summary?: Pick<FaWorkPeriodSummary, 'notes'> | null,
+): boolean {
+  if (!summary) return false;
+  const meta = parseDailyPeriodMeta(summary.notes);
+  return meta.nightCount > 0 || meta.nightAmount > 0 || meta.nightListed === true;
 }
 
 export function parseDailyPeriodMeta(raw?: string | null): DailyPeriodMeta {
@@ -252,6 +266,7 @@ export function parseMonthlyPeriodMeta(raw?: string | null): MonthlyPeriodMeta {
         otherIncome: Number(obj.otherIncome) || 0,
         paidBy: normalizePaidBy(obj.paidBy),
         paymentMethod: normalizePaymentMethod(obj.paymentMethod),
+        directPaid: obj.directPaid === true,
         excluded: obj.excluded === true,
         note: String(obj.note || ''),
       };
@@ -266,6 +281,7 @@ export function parseMonthlyPeriodMeta(raw?: string | null): MonthlyPeriodMeta {
     otherIncome: 0,
     paidBy: null,
     paymentMethod: null,
+    directPaid: false,
     excluded: false,
     note: text,
   };
@@ -274,6 +290,7 @@ export function parseMonthlyPeriodMeta(raw?: string | null): MonthlyPeriodMeta {
 export function serializeMonthlyPeriodMeta(meta: MonthlyPeriodMeta): string {
   const paidBy = normalizePaidBy(meta.paidBy);
   const paymentMethod = normalizePaymentMethod(meta.paymentMethod);
+  const directPaid = meta.directPaid === true;
   const excluded = meta.excluded === true;
   return `${META_PREFIX}${JSON.stringify({
     position: meta.position.trim(),
@@ -282,6 +299,7 @@ export function serializeMonthlyPeriodMeta(meta: MonthlyPeriodMeta): string {
     otherIncome: Number(meta.otherIncome) || 0,
     ...(paidBy ? { paidBy } : {}),
     ...(paymentMethod ? { paymentMethod } : {}),
+    ...(directPaid ? { directPaid: true } : {}),
     ...(excluded ? { excluded: true } : {}),
     note: meta.note.trim(),
   })}`;
@@ -339,6 +357,31 @@ export function calcDailyPeriodTotals(input: {
     totalEarnings,
     advanceAmount,
     netPay,
+  };
+}
+
+/**
+ * Computes totals for a worker removed from the daytime work roster (`excluded: true`)
+ * in this period while remaining in the independent night-guard table.
+ */
+export function calcNightGuardOnlyTotals(
+  meta: DailyPeriodMeta,
+  advanceAmount = 0,
+): DailyPeriodTotals {
+  const nightAmount = round2(Number(meta.nightAmount) || 0);
+  const advance = round2(Number(advanceAmount) || 0);
+  return {
+    workedDays: 0,
+    leaveDays: 0,
+    regularWage: 0,
+    otHours: 0,
+    otAmount: 0,
+    nightCount: Number(meta.nightCount) || 0,
+    nightAmount,
+    specialAmount: 0,
+    totalEarnings: nightAmount,
+    advanceAmount: advance,
+    netPay: round2(nightAmount - advance),
   };
 }
 

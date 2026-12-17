@@ -52,6 +52,10 @@ vi.mock('../data/salaryAdvances', async () => {
   };
 });
 
+vi.mock('../data/salaryReviews', () => ({
+  listEmployeeSalaryReviews: () => Promise.resolve([]),
+}));
+
 describe('WorkSchedulePanel separate night-guard table', () => {
   let employeesDb: FaEmployee[];
   let workLogsDb: FaWorkLog[];
@@ -212,6 +216,39 @@ describe('WorkSchedulePanel separate night-guard table', () => {
     // Switching to พนักงานรายเดือน hides the daily night-guard table
     await user.click(screen.getByRole('tab', { name: 'พนักงานรายเดือน' }));
     expect(screen.queryByRole('table', { name: 'ตารางคนนอนเฝ้าท่า' })).not.toBeInTheDocument();
+  });
+
+  it('excludes night-guard money from the daily table totals because it is shown in the separate night-guard table', async () => {
+    const user = userEvent.setup();
+    render(<WorkSchedulePanel initialMonthKey="2026-10" onError={vi.fn()} />);
+
+    const nightTable = await screen.findByRole('table', { name: 'ตารางคนนอนเฝ้าท่า' });
+    const mainTable = screen.getAllByRole('table').find((t) => t !== nightTable)!;
+
+    // ลุงทองดี: wage 500 + night 600 → daily table shows wage only (500), not 1,100
+    const e1Row = within(mainTable).getByText('ลุงทองดี').closest('tr')!;
+    expect(within(e1Row).queryByText('1,100')).not.toBeInTheDocument();
+    expect(within(e1Row).getAllByText('500').length).toBeGreaterThanOrEqual(3);
+
+    // นุ (คนขับ): wage 600 + night 1,000 → daily table shows 600, not 1,600
+    const d1Row = within(mainTable).getByText('นุ').closest('tr')!;
+    expect(within(d1Row).queryByText('1,600')).not.toBeInTheDocument();
+
+    // Footer: 500 + 500 + 600 = 1,600 (not 3,200 which double-shows the night money)
+    const footer = within(mainTable).getByText(/รวมทั้งหมด \(3 คน\)/).closest('tr')!;
+    // day-1 total + ค่าแรงปกติ + รวมเงินได้ + จ่ายสุทธิ
+    expect(within(footer).getAllByText('1,600').length).toBe(4);
+    expect(within(footer).queryByText('3,200')).not.toBeInTheDocument();
+    expect(within(footer).getByText(/ไม่รวมค่าคนนอน 1,600 บาท/)).toBeInTheDocument();
+
+    // Night money still appears in the night-guard table
+    expect(within(nightTable).getByText('1,600')).toBeInTheDocument(); // 600 + 1,000
+
+    // คนขับรถรายวัน tab has no night-guard table → keep night money in the row so it is not lost
+    await user.click(screen.getByRole('tab', { name: 'คนขับรถรายวัน' }));
+    const driverTable = screen.getByRole('table');
+    const driverRow = within(driverTable).getByText('นุ').closest('tr')!;
+    expect(within(driverRow).getAllByText('1,600').length).toBe(2);
   });
 
   it('auto-syncs GoldenMole wage and leave data for November 2026 and supports manual force sync', async () => {
@@ -730,5 +767,94 @@ describe('WorkSchedulePanel separate night-guard table', () => {
         }),
       );
     });
+  });
+
+  it('keeps a worker in the night-guard table when deleted from the daytime workers table, without resurrecting them on night edits', async () => {
+    const user = userEvent.setup();
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    // Give ลุงทองดี explicit per-day night entries (days 1-3 = 600) so clicking day 4 adds to 800
+    summariesDb[0] = {
+      ...summariesDb[0],
+      notes: serializeDailyPeriodMeta({
+        otHours: 0,
+        otRate: 100,
+        otAmount: 0,
+        nightCount: 3,
+        nightRate: 200,
+        nightAmount: 600,
+        nightDays: { '1': 200, '2': 200, '3': 200 },
+        nightListed: true,
+        note: '',
+      }),
+    };
+
+    render(<WorkSchedulePanel initialMonthKey="2026-10" onError={vi.fn()} />);
+
+    const initialNightTable = await screen.findByRole('table', { name: 'ตารางคนนอนเฝ้าท่า' });
+    expect(within(initialNightTable).getByText('ลุงทองดี')).toBeInTheDocument();
+
+    // 1. Delete ลุงทองดี from the daytime workers table
+    await user.click(screen.getByRole('button', { name: 'ลบ ลุงทองดี ออกจากงวดนี้' }));
+    expect(confirmSpy).toHaveBeenCalledWith(expect.stringContaining('ตารางคนนอนเฝ้าท่าจะยังคงอยู่'));
+
+    await waitFor(() => {
+      const nightTable = screen.getByRole('table', { name: 'ตารางคนนอนเฝ้าท่า' });
+      const mainTable = screen.getAllByRole('table').find((t) => t !== nightTable)!;
+      // Removed from daytime workers table...
+      expect(within(mainTable).queryByText('ลุงทองดี')).not.toBeInTheDocument();
+      // ...but STILL present in ตารางคนนอนเฝ้าท่า with 600 baht and คนนอนเฝ้าท่า badge!
+      expect(within(nightTable).getByText('ลุงทองดี')).toBeInTheDocument();
+      expect(within(nightTable).getByText('คนนอนเฝ้าท่า')).toBeInTheDocument();
+      expect(within(nightTable).getByText('1,600')).toBeInTheDocument();
+    });
+
+    // KPI totals keep ลุงทองดี's 600 night pay while excluding his 500 daytime wage:
+    // Regular wage = 500 (วิชัย) + 600 (นุ) = 1,100; Night = 1,600; Total = 2,700
+    expect(screen.getByText('2,700')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'ดึง ลุงทองดี กลับมาในงวดนี้' })).toBeInTheDocument();
+
+    // 2. Editing a night-guard cell for ลุงทองดี (day 4 -> +200 => 800, night total 1,800) must NOT resurrect him into the daytime table
+    const nightTableBeforeEdit = screen.getByRole('table', { name: 'ตารางคนนอนเฝ้าท่า' });
+    await user.click(within(nightTableBeforeEdit).getByLabelText('คนนอน ลุงทองดี วันที่ 4'));
+
+    await waitFor(() => {
+      const nightTable = screen.getByRole('table', { name: 'ตารางคนนอนเฝ้าท่า' });
+      const mainTable = screen.getAllByRole('table').find((t) => t !== nightTable)!;
+      expect(within(nightTable).getByLabelText('คนนอน ลุงทองดี วันที่ 4')).toHaveValue('200');
+      expect(within(nightTable).getByText('1,800')).toBeInTheDocument();
+      expect(within(mainTable).queryByText('ลุงทองดี')).not.toBeInTheDocument();
+    });
+    // Total earnings updated cleanly to 1,100 + 1,800 = 2,900
+    expect(screen.getByText('2,900')).toBeInTheDocument();
+
+    // 3. Summary tab (สรุปเงินสด / โอน) includes ลุงทองดี as คนนอนเฝ้าท่า with 800 baht
+    await user.click(screen.getByRole('tab', { name: 'สรุปเงินสด / โอน' }));
+    const unsetTable = await screen.findByRole('table', {
+      name: 'ตารางรายชื่อที่ยังไม่ระบุช่องทางรับเงิน',
+    });
+    expect(within(unsetTable).getByText('ลุงทองดี')).toBeInTheDocument();
+    expect(within(unsetTable).getByText('คนนอนเฝ้าท่า')).toBeInTheDocument();
+    expect(within(unsetTable).getByText('800')).toBeInTheDocument();
+
+    // 4. Back on main tab, removing ลุงทองดี from the night table removes him there without restoring him to daytime workers
+    await user.click(screen.getByRole('tab', { name: 'คนงานทั้งหมด (รายวัน+คนขับ)' }));
+    await user.click(await screen.findByRole('button', { name: 'เอา ลุงทองดี ออกจากตารางคนนอน' }));
+
+    await waitFor(() => {
+      const nightTable = screen.getByRole('table', { name: 'ตารางคนนอนเฝ้าท่า' });
+      const mainTable = screen.getAllByRole('table').find((t) => t !== nightTable)!;
+      expect(within(nightTable).queryByText('ลุงทองดี')).not.toBeInTheDocument();
+      expect(within(mainTable).queryByText('ลุงทองดี')).not.toBeInTheDocument();
+    });
+
+    // 5. Restoring via + ดึงกลับ brings ลุงทองดี back to the daytime workers table
+    await user.click(screen.getByRole('button', { name: 'ดึง ลุงทองดี กลับมาในงวดนี้' }));
+    await waitFor(() => {
+      const nightTable = screen.getByRole('table', { name: 'ตารางคนนอนเฝ้าท่า' });
+      const mainTable = screen.getAllByRole('table').find((t) => t !== nightTable)!;
+      expect(within(mainTable).getByText('ลุงทองดี')).toBeInTheDocument();
+    });
+
+    confirmSpy.mockRestore();
   });
 });

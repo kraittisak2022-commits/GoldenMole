@@ -617,17 +617,17 @@ export default function NightGuardTablePanel({
                     >
                       <div className="flex items-center gap-1.5">
                         <span>{emp.name}</span>
-                        {emp.type === 'daily_driver' ? (
-                          <span className="rounded bg-sky-100 px-1 py-0.5 text-[10px] font-normal text-sky-800">
-                            คนขับ
-                          </span>
-                        ) : emp.type === 'monthly' ? (
+                        {emp.type === 'monthly' ? (
                           <span className="rounded bg-violet-100 px-1 py-0.5 text-[10px] font-normal text-violet-800">
                             รายเดือน
                           </span>
-                        ) : isNightGuardOnlyEmployee(emp) ? (
+                        ) : isNightGuardOnlyEmployee(emp) || meta.excluded ? (
                           <span className="rounded bg-amber-100 px-1 py-0.5 text-[10px] font-normal text-amber-800">
                             คนนอนเฝ้าท่า
+                          </span>
+                        ) : emp.type === 'daily_driver' ? (
+                          <span className="rounded bg-sky-100 px-1 py-0.5 text-[10px] font-normal text-sky-800">
+                            คนขับ
                           </span>
                         ) : null}
                         {canRemove ? (

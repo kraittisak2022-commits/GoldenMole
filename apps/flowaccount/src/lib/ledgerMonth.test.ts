@@ -8,6 +8,7 @@ import {
   formatMonthLabel,
   formatThaiShortDate,
   formatYearLabel,
+  parseThaiDateToIso,
   shiftMonth,
   shiftYear,
 } from './ledgerMonth';
@@ -18,13 +19,28 @@ describe('ledgerMonth', () => {
     expect(shiftMonth('2025-12', 1)).toBe('2026-01');
   });
 
-  it('formats Thai Buddhist year labels', () => {
+  it('formats Thai Buddhist year labels in dd/mm/yyyy BE format', () => {
     expect(formatMonthLabel('2026-07')).toBe('กรกฎาคม 2569');
     expect(formatYearLabel('2026')).toBe('ปี 2569');
-    expect(formatThaiShortDate('2026-10-01')).toBe('1/10/69');
-    expect(formatThaiShortDate('2026-10-31')).toBe('31/10/69');
-    expect(formatThaiShortDate('2026-08-05')).toBe('5/8/69');
+    expect(formatThaiShortDate('2026-10-01')).toBe('01/10/2569');
+    expect(formatThaiShortDate('2026-10-31')).toBe('31/10/2569');
+    expect(formatThaiShortDate('2026-08-05')).toBe('05/08/2569');
+    expect(formatThaiShortDate('2026-12-04')).toBe('04/12/2569');
     expect(formatThaiShortDate('invalid')).toBe('invalid');
+  });
+
+  it('parses Thai BE dd/mm/yyyy, compact ddmmyyyy, CE dd/mm/yyyy, and ISO dates to YYYY-MM-DD', () => {
+    expect(parseThaiDateToIso('04/12/2569')).toBe('2026-12-04');
+    expect(parseThaiDateToIso('4/12/2569')).toBe('2026-12-04');
+    expect(parseThaiDateToIso('04122569')).toBe('2026-12-04');
+    expect(parseThaiDateToIso('04-12-2569')).toBe('2026-12-04');
+    expect(parseThaiDateToIso('04/12/2026')).toBe('2026-12-04');
+    expect(parseThaiDateToIso('2026-12-04')).toBe('2026-12-04');
+    expect(parseThaiDateToIso('29/02/2571')).toBe('2028-02-29');
+    expect(parseThaiDateToIso('')).toBe('');
+    expect(parseThaiDateToIso('29/02/2569')).toBeNull();
+    expect(parseThaiDateToIso('31/04/2569')).toBeNull();
+    expect(parseThaiDateToIso('04/12/25')).toBeNull();
   });
 
   it('collects unique months newest first and keeps fallback', () => {
