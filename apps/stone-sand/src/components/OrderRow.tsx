@@ -34,6 +34,11 @@ export default function OrderRow({ order: o }: { order: Order }) {
             {o.orderNo} · {formatDateShort(o.orderDate)}
           </span>
           <SourceBadge source={o.source} />
+          {o.quotationNo ? (
+            <span className="rounded bg-subtle px-1.5 py-0.5 text-xs tabular-nums text-muted">
+              อ้างอิง {o.quotationNo}
+            </span>
+          ) : null}
           {o.cancelled ? (
             <Badge tone="danger">ยกเลิก</Badge>
           ) : (

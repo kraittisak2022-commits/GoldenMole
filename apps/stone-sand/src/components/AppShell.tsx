@@ -7,7 +7,12 @@ import { NAV_ITEMS } from './navItems';
 import SourceBadge from './SourceBadge';
 import logoUrl from '../assets/pirasit-logo.png';
 
-const mobileTabs = [NAV_ITEMS[0], NAV_ITEMS[1], null, NAV_ITEMS[3]];
+const mobileTabs = [
+  NAV_ITEMS.find((i) => i.to === '/')!,
+  NAV_ITEMS.find((i) => i.to === '/orders')!,
+  null,
+  NAV_ITEMS.find((i) => i.to === '/statements')!,
+];
 
 const mobileTabClass = ({ isActive }: { isActive: boolean }) =>
   [
@@ -19,7 +24,7 @@ export default function AppShell() {
   const { user, signOut, lockedSource } = useAuth();
   const location = useLocation();
   const navigationType = useNavigationType();
-  const isFullscreen = /^\/(bill|new)(\/|$)/.test(location.pathname);
+  const isFullscreen = /^\/(bill|new|quotations\/new)(\/|$)/.test(location.pathname);
   const onMenu = location.pathname === '/menu';
 
   useEffect(() => {
@@ -50,13 +55,20 @@ export default function AppShell() {
               ) : null}
             </div>
           </div>
-          <div className="p-3">
+          <div className="flex flex-col gap-2 p-3">
             <Link
               to="/new"
               className="flex min-h-12 items-center justify-center gap-2 rounded bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary-hover"
             >
               <Plus size={18} aria-hidden />
               สร้างออเดอร์
+            </Link>
+            <Link
+              to="/quotations/new"
+              className="flex min-h-10 items-center justify-center gap-2 rounded border border-border bg-surface px-4 text-sm font-medium text-ink transition-colors hover:bg-subtle"
+            >
+              <Plus size={16} aria-hidden />
+              สร้างใบเสนอราคา
             </Link>
           </div>
           <nav className="flex flex-1 flex-col gap-1 px-3" aria-label="เมนูหลัก">

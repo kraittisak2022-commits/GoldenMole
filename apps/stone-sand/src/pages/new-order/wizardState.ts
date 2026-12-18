@@ -43,6 +43,12 @@ export interface WizardState {
   paymentMethod: PaymentMethod | null;
   paidNow: boolean;
   note: string;
+  quotationId: string | null;
+  quotationNo: string | null;
+  /** Unit price overrides (e.g. pulled from a quotation or order) keyed by product id. */
+  priceOverrides: Record<string, number>;
+  /** Extra / non-catalog items (e.g. items without productId) pulled from a quotation or order. */
+  extraItems: OrderItem[];
 }
 
 /** sessionStorage key of the in-progress wizard. */
@@ -105,6 +111,10 @@ export const initialWizardState: WizardState = {
   paymentMethod: null,
   paidNow: false,
   note: '',
+  quotationId: null,
+  quotationNo: null,
+  priceOverrides: {},
+  extraItems: [],
 };
 
 export function buildItems(
@@ -112,11 +122,13 @@ export function buildItems(
   quantities: Record<string, number>,
   unitDiscounts: Record<string, number> = {},
   fulfillment: Fulfillment | null = null,
+  priceOverrides: Record<string, number> = {},
+  extraItems: OrderItem[] = [],
 ): OrderItem[] {
-  return products
+  const catalogItems = products
     .filter((p) => (quantities[p.id] || 0) > 0)
     .map((p) => {
-      const unitPrice = unitPriceFor(p, fulfillment);
+      const unitPrice = priceOverrides[p.id] ?? unitPriceFor(p, fulfillment);
       return {
         productId: p.id,
         name: p.name,
@@ -127,6 +139,14 @@ export function buildItems(
         discountPerUnit: Math.min(Math.max(0, unitDiscounts[p.id] || 0), unitPrice),
       };
     });
+  const extras = extraItems
+    .filter((it) => it.quantity > 0)
+    .map((it) => ({
+      ...it,
+      amount: lineAmount(it.unitPrice, it.quantity),
+      discountPerUnit: Math.min(Math.max(0, it.discountPerUnit || 0), Math.max(0, it.unitPrice)),
+    }));
+  return [...catalogItems, ...extras];
 }
 
 export function totalQuantity(quantities: Record<string, number>): number {
@@ -168,7 +188,9 @@ export function validateStep(step: number, s: WizardState): string {
     case 'fulfillment':
       return s.fulfillment ? '' : 'เลือกว่ามารับเองหรือจัดส่ง';
     case 'products':
-      return totalQuantity(quantitiesOf(s.loads)) > 0 ? '' : 'เลือกสินค้าอย่างน้อย 1 รายการ';
+      return totalQuantity(quantitiesOf(s.loads)) > 0 || (s.extraItems?.some((it) => it.quantity > 0) ?? false)
+        ? ''
+        : 'เลือกสินค้าอย่างน้อย 1 รายการ';
     case 'customer':
       return s.customer ? '' : 'เลือกหรือเพิ่มลูกค้าก่อน';
     case 'delivery':
@@ -202,7 +224,7 @@ export function toDraft(s: WizardState, products: Product[], driverFeePerTrip: n
     source: s.source,
     orderDate: s.orderDate || null,
     customer: s.customer,
-    items: buildItems(products, quantitiesOf(s.loads), s.unitDiscounts, s.fulfillment),
+    items: buildItems(products, quantitiesOf(s.loads), s.unitDiscounts, s.fulfillment, s.priceOverrides, s.extraItems),
     fulfillment: s.fulfillment,
     deliveryAddress: s.deliveryAddress,
     pinLat: s.pin?.lat ?? null,
@@ -223,5 +245,6 @@ export function toDraft(s: WizardState, products: Product[], driverFeePerTrip: n
     driverWage: delivery && s.driverId ? driverFeePerTrip * s.trips : 0,
     driverWageManual: delivery && !!s.driverId && editedDriverFee(s) != null,
     note: s.note,
+    quotationId: s.quotationId,
   };
 }

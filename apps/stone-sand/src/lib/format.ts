@@ -83,22 +83,30 @@ export function formatPhone(phone: string): string {
   return phone.trim();
 }
 
-export type DocKind = 'delivery' | 'receipt' | 'statement';
+export type DocKind = 'delivery' | 'receipt' | 'statement' | 'quotation';
 
 export const DOC_TITLE: Record<DocKind, { th: string; en: string }> = {
   delivery: { th: 'ใบส่งของ', en: 'DELIVERY NOTE' },
   receipt: { th: 'ใบเสร็จรับเงิน', en: 'RECEIPT' },
   statement: { th: 'ใบวางบิล / ใบแจ้งยอด', en: 'BILLING STATEMENT' },
+  quotation: { th: 'ใบเสนอราคา', en: 'QUOTATION' },
 };
 
-const DOC_NO_RE = /^(DO|TS|RE|BL)(\d{2})(\d{2})-(\d{4,})$/;
+const DOC_NO_RE = /^(DO|TS|RE|BL|QT)(\d{2})(\d{2})-(\d{4,})$/;
 
 export function parseDocNo(docNo: string): { kind: DocKind; year: number; month: number; seq: number } | null {
   const m = DOC_NO_RE.exec(docNo.trim());
   if (!m) return null;
   const month = Number(m[3]);
   if (month < 1 || month > 12) return null;
-  const kind: DocKind = m[1] === 'DO' || m[1] === 'TS' ? 'delivery' : m[1] === 'RE' ? 'receipt' : 'statement';
+  const kind: DocKind =
+    m[1] === 'DO' || m[1] === 'TS'
+      ? 'delivery'
+      : m[1] === 'RE'
+        ? 'receipt'
+        : m[1] === 'QT'
+          ? 'quotation'
+          : 'statement';
   return { kind, year: 2000 + Number(m[2]), month, seq: Number(m[4]) };
 }
 

@@ -79,6 +79,25 @@ describe('validateStep', () => {
     expect(validateStep(DELIVERY, s)).toMatch(/คิวว่าง/);
     expect(validateStep(DELIVERY, { ...s, driverConfirmed: true })).toBe('');
   });
+
+  it('accepts extraItems on the products step even without catalog loads', () => {
+    expect(
+      validateStep(
+        PRODUCTS,
+        state({
+          extraItems: [{ productId: null, name: 'ค่าปั๊ม', unit: 'เที่ยว', unitPrice: 1500, quantity: 1, amount: 1500 }],
+        }),
+      ),
+    ).toBe('');
+    expect(
+      validateStep(
+        PRODUCTS,
+        state({
+          extraItems: [{ productId: null, name: 'ค่าปั๊ม', unit: 'เที่ยว', unitPrice: 1500, quantity: 0, amount: 0 }],
+        }),
+      ),
+    ).toMatch(/สินค้า/);
+  });
 });
 
 describe('toDraft', () => {
@@ -161,6 +180,60 @@ describe('toDraft', () => {
       toDraft(state({ source: 'shop', customer, loads, fulfillment: f, paymentMethod: 'cash' }), products, 0);
     expect(draft('pickup').items[0].unitPrice).toBe(300);
     expect(draft('delivery').items[0].unitPrice).toBe(400);
+  });
+
+  it('applies priceOverrides, appends non-empty extraItems, and includes quotationId in toDraft', () => {
+    const items = buildItems(
+      products,
+      { 'small-stone': 4 },
+      { 'small-stone': 10 },
+      'delivery',
+      { 'small-stone': 375 },
+      [
+        { productId: null, name: 'ค่าปั๊มคอนกรีต', unit: 'เที่ยว', unitPrice: 1200, quantity: 2, amount: 2400 },
+        { productId: null, name: 'รายการว่าง', unit: 'คิว', unitPrice: 100, quantity: 0, amount: 0 },
+      ],
+    );
+    expect(items).toEqual([
+      {
+        productId: 'small-stone',
+        name: 'หินเล็กคละ เบอร์ 1-3',
+        unit: 'คิว',
+        unitPrice: 375,
+        quantity: 4,
+        amount: 1500,
+        discountPerUnit: 10,
+      },
+      {
+        productId: null,
+        name: 'ค่าปั๊มคอนกรีต',
+        unit: 'เที่ยว',
+        unitPrice: 1200,
+        quantity: 2,
+        amount: 2400,
+        discountPerUnit: 0,
+      },
+    ]);
+
+    const draft = toDraft(
+      state({
+        source: 'shop',
+        customer,
+        loads: { 'small-stone': { perTrip: 4, trips: 1 } },
+        fulfillment: 'pickup',
+        paymentMethod: 'transfer',
+        quotationId: 'quo-1',
+        quotationNo: 'QT2612-0001',
+        priceOverrides: { 'small-stone': 280 },
+        extraItems: [{ productId: null, name: 'ค่าบริการ', unit: 'งาน', unitPrice: 500, quantity: 1, amount: 500 }],
+      }),
+      products,
+      0,
+    );
+    expect(draft.quotationId).toBe('quo-1');
+    expect(draft.items).toHaveLength(2);
+    expect(draft.items[0]).toMatchObject({ productId: 'small-stone', unitPrice: 280, amount: 1120 });
+    expect(draft.items[1]).toMatchObject({ productId: null, name: 'ค่าบริการ', unitPrice: 500, amount: 500 });
   });
 });
 

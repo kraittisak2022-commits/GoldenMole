@@ -5,7 +5,9 @@ import {
   type CustomerSnapshot,
   type Driver,
   type Order,
+  type OrderItem,
   type PaymentMethod,
+  type Quotation,
   type Statement,
   type Zone,
 } from '../../types';
@@ -29,6 +31,7 @@ export interface BillData {
   refs: { label: string; value: string }[];
   period?: { from: string; to: string };
   date: string;
+  validUntil?: string | null;
   customer: CustomerSnapshot;
   delivery?: { address: string; zone: string; truck: string; driver: string };
   lines: BillLine[];
@@ -50,8 +53,24 @@ export interface BillData {
   issuedBy?: string | null;
 }
 
-export function billFromOrder(o: Order, kind: 'delivery' | 'receipt', zone?: Zone, driver?: Driver): BillData {
-  const lines: BillLine[] = o.items.map((it) => {
+interface LineSource {
+  items: OrderItem[];
+  fulfillment: 'pickup' | 'delivery';
+  deliveryAddress: string;
+  zoneId: string | null;
+  truckSize: 3 | 5 | null;
+  trips: number;
+  feePerCubic: number;
+  feePerTrip: number;
+  remoteSurcharge: number;
+  deliveryDiscount: number;
+  discountType: 'baht' | 'percent';
+  discountValue: number;
+  discountAmount: number;
+}
+
+function buildDocumentLines(src: LineSource, zone?: Zone, driver?: Driver) {
+  const lines: BillLine[] = src.items.map((it) => {
     const off = lineDiscount(it.unitPrice, it.quantity, it.discountPerUnit);
     return {
       description: it.name,
@@ -63,31 +82,58 @@ export function billFromOrder(o: Order, kind: 'delivery' | 'receipt', zone?: Zon
       amount: it.amount,
     };
   });
-  const itemDiscount = o.items.reduce((s, it) => s + lineDiscount(it.unitPrice, it.quantity, it.discountPerUnit), 0);
-  const billDiscountPart = o.discountAmount - itemDiscount - o.deliveryDiscount > 0.004;
-  if (o.fulfillment === 'delivery' && o.trips > 0) {
+  const itemDiscount = src.items.reduce((s, it) => s + lineDiscount(it.unitPrice, it.quantity, it.discountPerUnit), 0);
+  const billDiscountPart = src.discountAmount - itemDiscount - src.deliveryDiscount > 0.004;
+  if (src.fulfillment === 'delivery' && src.trips > 0) {
     const zoneFee = `ค่าขนส่ง${zone ? ` ต.${zone.name}` : ''}`;
-    const truck = o.truckSize ? `รถ ${o.truckSize} คิว` : undefined;
-    if (o.feePerCubic > 0) {
-      const cubic = totalCubic(o.items);
-      lines.push({ description: zoneFee, quantity: cubic, unit: 'คิว', unitPrice: o.feePerCubic, amount: round2(o.feePerCubic * cubic) });
+    const truck = src.truckSize ? `รถ ${src.truckSize} คิว` : undefined;
+    if (src.feePerCubic > 0) {
+      const cubic = totalCubic(src.items);
+      lines.push({ description: zoneFee, quantity: cubic, unit: 'คิว', unitPrice: src.feePerCubic, amount: round2(src.feePerCubic * cubic) });
     }
-    if (o.feePerTrip > 0 || !(o.feePerCubic > 0)) {
+    if (src.feePerTrip > 0 || !(src.feePerCubic > 0)) {
       lines.push({
-        description: o.feePerCubic > 0 ? 'ค่าขนส่งเพิ่มตามระยะทาง' : zoneFee,
+        description: src.feePerCubic > 0 ? 'ค่าขนส่งเพิ่มตามระยะทาง' : zoneFee,
         detail: truck,
-        quantity: o.trips,
+        quantity: src.trips,
         unit: 'เที่ยว',
-        unitPrice: o.feePerTrip,
-        amount: o.feePerTrip * o.trips,
+        unitPrice: src.feePerTrip,
+        amount: src.feePerTrip * src.trips,
       });
     }
-    if (o.remoteSurcharge > 0) lines.push({ description: 'ค่าขนส่งเพิ่ม (พื้นที่ห่างไกล)', amount: o.remoteSurcharge });
+    if (src.remoteSurcharge > 0) lines.push({ description: 'ค่าขนส่งเพิ่ม (พื้นที่ห่างไกล)', amount: src.remoteSurcharge });
   }
+
+  const delivery =
+    src.fulfillment === 'delivery'
+      ? {
+          address: src.deliveryAddress,
+          zone: zone?.name ?? '',
+          truck: src.truckSize ? `รถ ${src.truckSize} คิว × ${src.trips} เที่ยว` : '',
+          driver: driver?.name ?? '',
+        }
+      : undefined;
+
+  const discountLabel = src.discountAmount
+    ? [
+        itemDiscount ? 'ส่วนลด' : '',
+        src.deliveryDiscount ? 'ส่วนลดค่าส่ง' : '',
+        billDiscountPart ? `ส่วนลด${src.discountType === 'percent' ? ` ${formatNumber(src.discountValue)}% (ค่าสินค้า)` : ''}` : '',
+      ]
+        .filter(Boolean)
+        .join(' + ')
+    : undefined;
+
+  return { lines, delivery, discountLabel };
+}
+
+export function billFromOrder(o: Order, kind: 'delivery' | 'receipt', zone?: Zone, driver?: Driver): BillData {
+  const { lines, delivery, discountLabel } = buildDocumentLines(o, zone, driver);
 
   const refs: BillData['refs'] = [];
   if (kind === 'receipt') refs.push({ label: 'อ้างอิงใบส่งของ', value: o.orderNo });
   else if (o.receiptNo) refs.push({ label: 'ใบเสร็จ', value: o.receiptNo });
+  if (o.quotationNo) refs.push({ label: 'อ้างอิงใบเสนอราคา', value: o.quotationNo });
 
   return {
     kind,
@@ -95,26 +141,10 @@ export function billFromOrder(o: Order, kind: 'delivery' | 'receipt', zone?: Zon
     refs,
     date: kind === 'receipt' && o.paidAt ? o.paidAt : o.orderDate,
     customer: o.customer,
-    delivery:
-      o.fulfillment === 'delivery'
-        ? {
-            address: o.deliveryAddress,
-            zone: zone?.name ?? '',
-            truck: o.truckSize ? `รถ ${o.truckSize} คิว × ${o.trips} เที่ยว` : '',
-            driver: driver?.name ?? '',
-          }
-        : undefined,
+    delivery,
     lines,
     gross: o.subtotal + o.deliveryTotal,
-    discountLabel: o.discountAmount
-      ? [
-          itemDiscount ? 'ส่วนลด' : '',
-          o.deliveryDiscount ? 'ส่วนลดค่าส่ง' : '',
-          billDiscountPart ? `ส่วนลด${o.discountType === 'percent' ? ` ${formatNumber(o.discountValue)}% (ค่าสินค้า)` : ''}` : '',
-        ]
-          .filter(Boolean)
-          .join(' + ')
-      : undefined,
+    discountLabel,
     discountAmount: o.discountAmount,
     total: o.total,
     paymentMethod: o.paymentMethod,
@@ -125,6 +155,36 @@ export function billFromOrder(o: Order, kind: 'delivery' | 'receipt', zone?: Zon
     cancelled: o.cancelled,
     verifyToken: o.verifyToken,
     issuedBy: o.createdBy,
+  };
+}
+
+export function billFromQuotation(q: Quotation, zone?: Zone, driver?: Driver): BillData {
+  const { lines, delivery, discountLabel } = buildDocumentLines(q, zone, driver);
+  const activeOrderNos = (q.orders ?? []).filter((o) => !o.cancelled).map((o) => o.orderNo);
+  const refs: BillData['refs'] = activeOrderNos.length
+    ? [{ label: 'อ้างอิงออเดอร์', value: activeOrderNos.join(', ') }]
+    : [];
+
+  return {
+    kind: 'quotation',
+    docNo: q.quotationNo,
+    refs,
+    date: q.quotationDate,
+    validUntil: q.validUntil,
+    customer: q.customer,
+    delivery,
+    lines,
+    gross: q.subtotal + q.deliveryTotal,
+    discountLabel,
+    discountAmount: q.discountAmount,
+    total: q.total,
+    paymentMethod: q.paymentMethod ?? undefined,
+    paid: false,
+    signDate: q.quotationDate,
+    note: q.note,
+    cancelled: q.status === 'cancelled',
+    verifyToken: q.verifyToken,
+    issuedBy: q.createdBy,
   };
 }
 

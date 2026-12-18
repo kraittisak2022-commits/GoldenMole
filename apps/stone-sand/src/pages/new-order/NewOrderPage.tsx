@@ -1,16 +1,29 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, Check, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, FileText, X } from 'lucide-react';
 import { useAuth } from '../../auth/AuthProvider';
 import { useVisibleSources } from '../../auth/useVisibleSources';
+import { unitPriceFor } from '../../calc/pricing';
+import DocumentPickerModal from '../../components/DocumentPickerModal';
 import Button from '../../components/ui/Button';
 import { ErrorBox, Loading } from '../../components/ui/States';
 import { useCatalog } from '../../context/CatalogProvider';
 import { getCustomer } from '../../data/customers';
-import { createOrder, draftTotals } from '../../data/orders';
+import { createOrder, draftTotals, getOrder } from '../../data/orders';
+import { getQuotation } from '../../data/quotations';
 import { driverTripRate } from '../../lib/driverPay';
 import { formatDateShort, formatMoney } from '../../lib/format';
-import { ORDER_SOURCE_LABEL, type Customer, type Fulfillment, type Order, type OrderSource } from '../../types';
+import { pullFieldsFromOrder, pullFieldsFromQuotation } from '../../lib/quotationLink';
+import {
+  ORDER_SOURCE_LABEL,
+  type Customer,
+  type Fulfillment,
+  type Order,
+  type OrderItem,
+  type OrderSource,
+  type Product,
+  type Quotation,
+} from '../../types';
 import OrderCreatedModal from './OrderCreatedModal';
 import StepConfirm from './StepConfirm';
 import StepCustomer from './StepCustomer';
@@ -39,7 +52,10 @@ interface StoredDraft {
   state: WizardState;
 }
 
-function readDraft(): StoredDraft | null {
+function readDraft(params: URLSearchParams): StoredDraft | null {
+  if (params.get('customer') || params.get('quotation') || params.get('fromOrder') || params.get('pickQuotation')) {
+    return null;
+  }
   try {
     const raw = sessionStorage.getItem(DRAFT_KEY);
     if (!raw) return null;
@@ -49,6 +65,28 @@ function readDraft(): StoredDraft | null {
   } catch {
     return null;
   }
+}
+
+function extractItemOverrides(
+  docItems: OrderItem[],
+  products: Product[],
+  fulfillment: Fulfillment | null,
+): { priceOverrides: Record<string, number>; extraItems: OrderItem[] } {
+  const byId = new Map(products.map((p) => [p.id, p]));
+  const priceOverrides: Record<string, number> = {};
+  const extraItems: OrderItem[] = [];
+  for (const it of docItems) {
+    if (!(it.quantity > 0)) continue;
+    const catalogProduct = it.productId ? byId.get(it.productId) : undefined;
+    if (!it.productId || !catalogProduct) {
+      extraItems.push(it);
+      continue;
+    }
+    if (it.unitPrice !== unitPriceFor(catalogProduct, fulfillment)) {
+      priceOverrides[catalogProduct.id] = it.unitPrice;
+    }
+  }
+  return { priceOverrides, extraItems };
 }
 
 function clearDraft() {
@@ -66,7 +104,7 @@ export default function NewOrderPage() {
   const navigate = useNavigate();
   const [params] = useSearchParams();
 
-  const [initial] = useState(() => (params.get('customer') ? null : readDraft()));
+  const [initial] = useState(() => readDraft(params));
   const [step, setStep] = useState(initial?.step ?? 0);
   const [state, setState] = useState<WizardState>(() => {
     const s = initial?.state ?? initialWizardState;
@@ -76,6 +114,8 @@ export default function NewOrderPage() {
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
   const [created, setCreated] = useState<Order | null>(null);
+  const [pickerMode, setPickerMode] = useState<'both' | 'quotation-only' | null>(null);
+  const urlHandledRef = useRef(false);
 
   const patch = useCallback((p: Partial<WizardState>) => setState((prev) => withDeliveryPlan({ ...prev, ...p })), []);
 
@@ -95,9 +135,51 @@ export default function NewOrderPage() {
   }, []);
 
   const selectFulfillment = useCallback((fulfillment: Fulfillment) => {
-    setState((prev) => withDeliveryPlan({ ...prev, fulfillment }));
+    setState((prev) => withDeliveryPlan({ ...prev, fulfillment, priceOverrides: {} }));
     setStep((s) => (s === stepIndex('fulfillment', null) ? s + 1 : s));
   }, []);
+
+  const applyPickedDocument = useCallback(
+    (
+      pulled: Partial<WizardState>,
+      docItems: OrderItem[],
+      fulfillment: Fulfillment | null,
+      link: { quotationId: string | null; quotationNo: string | null },
+      liveCustomer?: Customer | null,
+    ) => {
+      const { priceOverrides, extraItems } = extractItemOverrides(docItems, products, fulfillment);
+      setState((prev) =>
+        withDeliveryPlan({
+          ...initialWizardState,
+          ...pulled,
+          source: lockedSource ?? pulled.source ?? prev.source,
+          customer: liveCustomer ?? pulled.customer ?? null,
+          priceOverrides,
+          extraItems,
+          quotationId: link.quotationId,
+          quotationNo: link.quotationNo,
+        }),
+      );
+      setStep(fulfillment === 'delivery' ? stepIndex('delivery', 'delivery') : stepIndex('summary', 'pickup'));
+    },
+    [lockedSource, products],
+  );
+
+  const applyPickedQuotation = useCallback(
+    (q: Quotation, liveCustomer?: Customer | null) => {
+      const pulled = pullFieldsFromQuotation(q);
+      applyPickedDocument(pulled, q.items, q.fulfillment, { quotationId: q.id, quotationNo: q.quotationNo }, liveCustomer);
+    },
+    [applyPickedDocument],
+  );
+
+  const applyPickedOrder = useCallback(
+    (o: Order, liveCustomer?: Customer | null) => {
+      const pulled = pullFieldsFromOrder(o);
+      applyPickedDocument(pulled, o.items, o.fulfillment, { quotationId: null, quotationNo: null }, liveCustomer);
+    },
+    [applyPickedDocument],
+  );
 
   useEffect(() => {
     try {
@@ -108,14 +190,45 @@ export default function NewOrderPage() {
   }, [step, state]);
 
   useEffect(() => {
-    const id = params.get('customer');
-    if (!id) return;
-    getCustomer(id)
-      .then((c) => {
-        if (c) selectCustomer(c);
-      })
-      .catch(() => undefined);
-  }, []);
+    if (loading || urlHandledRef.current) return;
+    urlHandledRef.current = true;
+
+    const quotationId = params.get('quotation');
+    const fromOrderId = params.get('fromOrder');
+    const customerId = params.get('customer');
+    const pickQuotation = params.get('pickQuotation');
+
+    if (pickQuotation) {
+      setPickerMode('quotation-only');
+    }
+    if (quotationId) {
+      void getQuotation(quotationId)
+        .then(async (q) => {
+          if (!q) return;
+          const liveCustomer = await getCustomer(q.customerId).catch(() => null);
+          applyPickedQuotation(q, liveCustomer);
+        })
+        .catch(() => undefined);
+      return;
+    }
+    if (fromOrderId) {
+      void getOrder(fromOrderId)
+        .then(async (o) => {
+          if (!o) return;
+          const liveCustomer = await getCustomer(o.customerId).catch(() => null);
+          applyPickedOrder(o, liveCustomer);
+        })
+        .catch(() => undefined);
+      return;
+    }
+    if (customerId) {
+      getCustomer(customerId)
+        .then((c) => {
+          if (c) selectCustomer(c);
+        })
+        .catch(() => undefined);
+    }
+  }, [loading, params, applyPickedQuotation, applyPickedOrder, selectCustomer]);
 
   useEffect(() => {
     setStepError('');
@@ -131,8 +244,8 @@ export default function NewOrderPage() {
     [products, state.loads],
   );
   const items = useMemo(
-    () => buildItems(products, quantities, state.unitDiscounts, state.fulfillment),
-    [products, quantities, state.unitDiscounts, state.fulfillment],
+    () => buildItems(products, quantities, state.unitDiscounts, state.fulfillment, state.priceOverrides, state.extraItems),
+    [products, quantities, state.unitDiscounts, state.fulfillment, state.priceOverrides, state.extraItems],
   );
   const totals = draftTotals({ ...state, fulfillment: state.fulfillment ?? 'pickup', items });
   const zone = zoneById(state.zoneId);
@@ -152,7 +265,7 @@ export default function NewOrderPage() {
   };
 
   const close = () => {
-    const dirty = state.customer || totalQuantity(quantities) > 0;
+    const dirty = state.customer || totalQuantity(quantities) > 0 || state.extraItems.length > 0;
     if (dirty && !window.confirm('ยกเลิกออเดอร์นี้? ข้อมูลที่กรอกไว้จะหายไป')) return;
     clearDraft();
     navigate('/');
@@ -218,6 +331,14 @@ export default function NewOrderPage() {
               </p>
             ) : null}
           </div>
+          <Button
+            variant="secondary"
+            size="md"
+            onClick={() => setPickerMode('both')}
+            className="min-h-9 shrink-0 px-2.5 py-1.5 text-xs sm:text-sm"
+          >
+            <FileText size={15} aria-hidden /> ดึงใบเสนอราคา / ออเดอร์
+          </Button>
           <span className="pr-3 text-sm tabular-nums text-muted">
             {step + 1} / {steps.length}
           </span>
@@ -256,6 +377,30 @@ export default function NewOrderPage() {
       </header>
 
       <main className="mx-auto max-w-2xl px-4 pb-44 pt-4" data-wizard-step={stepKey}>
+        {state.quotationId ? (
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded border border-primary/30 bg-primary-soft/60 px-4 py-2.5 text-sm">
+            <span className="font-medium text-primary">เชื่อมกับใบเสนอราคา {state.quotationNo}</span>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="secondary"
+                size="md"
+                onClick={() => setPickerMode('quotation-only')}
+                className="min-h-9 px-3 py-1 text-xs"
+              >
+                เปลี่ยน
+              </Button>
+              <Button
+                variant="ghost"
+                size="md"
+                onClick={() => setState((prev) => ({ ...prev, quotationId: null, quotationNo: null }))}
+                className="min-h-9 px-3 py-1 text-xs text-muted hover:text-ink"
+              >
+                ยกเลิกการเชื่อม
+              </Button>
+            </div>
+          </div>
+        ) : null}
+
         {error ? (
           <div className="mb-4">
             <ErrorBox message={error} />
@@ -263,13 +408,29 @@ export default function NewOrderPage() {
         ) : null}
 
         {stepKey === 'source' ? (
-          <StepSource
-            sources={sources}
-            source={state.source}
-            onSelect={selectSource}
-            orderDate={state.orderDate}
-            onDateChange={(orderDate) => patch({ orderDate })}
-          />
+          <div className="flex flex-col gap-5">
+            <button
+              type="button"
+              onClick={() => setPickerMode('both')}
+              className="flex w-full items-center gap-3 rounded border-2 border-dashed border-primary/40 bg-primary-soft/40 p-4 text-left transition-colors hover:border-primary hover:bg-primary-soft/70 cursor-pointer"
+            >
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground">
+                <FileText size={20} aria-hidden />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block font-semibold text-ink">ดึงข้อมูลจากใบเสนอราคา / ออเดอร์เดิม</span>
+                <span className="block text-sm text-muted">เติมสินค้า ลูกค้า และพิกัดจัดส่งให้อัตโนมัติ</span>
+              </span>
+              <ArrowRight size={18} className="shrink-0 text-primary" aria-hidden />
+            </button>
+            <StepSource
+              sources={sources}
+              source={state.source}
+              onSelect={selectSource}
+              orderDate={state.orderDate}
+              onDateChange={(orderDate) => patch({ orderDate })}
+            />
+          </div>
         ) : null}
         {stepKey === 'fulfillment' ? <StepFulfillmentChoice fulfillment={state.fulfillment} onSelect={selectFulfillment} /> : null}
         {stepKey === 'products' ? (
@@ -329,6 +490,15 @@ export default function NewOrderPage() {
       </footer>
 
       {created ? <OrderCreatedModal order={created} onBill={() => openBill(created)} /> : null}
+
+      <DocumentPickerModal
+        open={pickerMode !== null}
+        onClose={() => setPickerMode(null)}
+        mode={pickerMode ?? 'both'}
+        sourceFilter={lockedSource}
+        onPickQuotation={(q) => applyPickedQuotation(q)}
+        onPickOrder={(o) => applyPickedOrder(o)}
+      />
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { formatDateLongTh, formatDateTh, formatPhone, monthRange, parseDocNo, shiftIsoDate } from './format';
+import { DOC_TITLE, formatDateLongTh, formatDateTh, formatPhone, monthRange, parseDocNo, shiftIsoDate } from './format';
 
 describe('date helpers', () => {
   it('moves across month and year ends', () => {
@@ -17,11 +17,13 @@ describe('date helpers', () => {
 });
 
 describe('parseDocNo', () => {
-  it('parses the three document types', () => {
+  it('parses the four document types', () => {
     expect(parseDocNo('DO2610-0001')).toEqual({ kind: 'delivery', year: 2026, month: 10, seq: 1 });
     expect(parseDocNo('TS2610-0007')).toEqual({ kind: 'delivery', year: 2026, month: 10, seq: 7 });
     expect(parseDocNo('RE2610-0042')?.kind).toBe('receipt');
     expect(parseDocNo('BL2612-1234')).toEqual({ kind: 'statement', year: 2026, month: 12, seq: 1234 });
+    expect(parseDocNo('QT2612-0005')).toEqual({ kind: 'quotation', year: 2026, month: 12, seq: 5 });
+    expect(DOC_TITLE.quotation).toEqual({ th: 'ใบเสนอราคา', en: 'QUOTATION' });
   });
 
   it('rejects malformed numbers', () => {

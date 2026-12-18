@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Plus, Search } from 'lucide-react';
+import { FileText, Plus, Search } from 'lucide-react';
 import { useAuth } from '../auth/AuthProvider';
 import OrderRow from '../components/OrderRow';
 import SourceToggle from '../components/SourceToggle';
@@ -60,12 +60,20 @@ export default function OrdersPage() {
         title="ออเดอร์"
         subtitle="ติดตามสถานะจ่ายเงิน จัดส่ง และเคลียร์บิล"
         actions={
-          <Link
-            to="/new"
-            className="hidden min-h-11 items-center gap-2 rounded bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary-hover md:inline-flex"
-          >
-            <Plus size={18} aria-hidden /> สร้างออเดอร์
-          </Link>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              to="/new?pickQuotation=1"
+              className="inline-flex min-h-11 items-center gap-2 rounded border border-border bg-surface px-4 text-sm font-medium text-ink hover:bg-subtle"
+            >
+              <FileText size={16} aria-hidden /> ดึงจากใบเสนอราคา
+            </Link>
+            <Link
+              to="/new"
+              className="hidden min-h-11 items-center gap-2 rounded bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary-hover md:inline-flex"
+            >
+              <Plus size={18} aria-hidden /> สร้างออเดอร์
+            </Link>
+          </div>
         }
       />
 

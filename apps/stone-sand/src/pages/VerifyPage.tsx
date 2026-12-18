@@ -1,11 +1,18 @@
 import { useParams } from 'react-router-dom';
 import { Ban, ShieldAlert, ShieldCheck } from 'lucide-react';
-import Badge from '../components/ui/Badge';
+import Badge, { type BadgeTone } from '../components/ui/Badge';
 import { Loading } from '../components/ui/States';
 import { verifyDocument } from '../data/statements';
 import { useAsync } from '../hooks/useAsync';
-import { DEFAULT_SETTINGS } from '../types';
+import { DEFAULT_SETTINGS, QUOTATION_STATUS_LABEL, type QuotationStatus } from '../types';
 import { formatDateTh, formatMoney } from '../lib/format';
+
+const QUOTATION_TONE: Record<QuotationStatus, BadgeTone> = {
+  open: 'neutral',
+  approved: 'info',
+  ordered: 'success',
+  cancelled: 'danger',
+};
 
 export default function VerifyPage() {
   const { token = '' } = useParams();
@@ -43,16 +50,31 @@ export default function VerifyPage() {
               </h1>
             </div>
             <dl className="mt-5 flex flex-col gap-2 border-t border-border pt-4 text-sm">
-              <Row label="ประเภท" value={data.kind === 'statement' ? 'ใบวางบิล / ใบแจ้งยอด' : 'ใบส่งของ / ใบเสร็จรับเงิน'} />
+              <Row
+                label="ประเภท"
+                value={
+                  data.kind === 'quotation'
+                    ? 'ใบเสนอราคา'
+                    : data.kind === 'statement'
+                      ? 'ใบวางบิล / ใบแจ้งยอด'
+                      : 'ใบส่งของ / ใบเสร็จรับเงิน'
+                }
+              />
               <Row label="เลขที่" value={data.docNo} />
               {data.receiptNo ? <Row label="เลขที่ใบเสร็จ" value={data.receiptNo} /> : null}
               <Row label="วันที่" value={formatDateTh(data.date)} />
+              {data.validUntil ? <Row label="ยืนราคาถึง" value={formatDateTh(data.validUntil)} /> : null}
               <Row label="ลูกค้า" value={data.customer} />
               <Row label="ยอดสุทธิ" value={`${formatMoney(Number(data.total))} บาท`} />
               <div className="flex items-center justify-between gap-3">
                 <dt className="text-muted">สถานะ</dt>
                 <dd>
-                  {data.cancelled ? (
+                  {data.kind === 'quotation' ? (
+                    (() => {
+                      const st: QuotationStatus = data.cancelled ? 'cancelled' : (data.quotationStatus ?? 'open');
+                      return <Badge tone={QUOTATION_TONE[st]}>{QUOTATION_STATUS_LABEL[st]}</Badge>;
+                    })()
+                  ) : data.cancelled ? (
                     <Badge tone="danger">ยกเลิก</Badge>
                   ) : data.paymentStatus === 'paid' ? (
                     <Badge tone="success">ชำระแล้ว</Badge>

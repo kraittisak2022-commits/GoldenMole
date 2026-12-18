@@ -4,11 +4,12 @@ import { ArrowLeft, CheckCircle2, Download, Plus, Printer } from 'lucide-react';
 import BillDocument from '../components/bill/BillDocument';
 import BillSpread, { BillA5Page } from '../components/bill/BillSpread';
 import ScaledSheet from '../components/bill/ScaledSheet';
-import { billFromOrder, billFromStatement, type BillData } from '../components/bill/billData';
+import { billFromOrder, billFromQuotation, billFromStatement, type BillData } from '../components/bill/billData';
 import Button from '../components/ui/Button';
 import { ErrorBox, Loading } from '../components/ui/States';
 import { useCatalog } from '../context/CatalogProvider';
 import { getOrder, getOrdersByIds } from '../data/orders';
+import { getQuotation } from '../data/quotations';
 import { getStatement } from '../data/statements';
 import { useAsync } from '../hooks/useAsync';
 import { formatMoney } from '../lib/format';
@@ -30,7 +31,7 @@ function readPaper(): Paper {
   }
 }
 
-export default function BillPage({ mode }: { mode: 'order' | 'statement' }) {
+export default function BillPage({ mode }: { mode: 'order' | 'statement' | 'quotation' }) {
   const { id = '' } = useParams();
   const [params] = useSearchParams();
   const navigate = useNavigate();
@@ -54,19 +55,25 @@ export default function BillPage({ mode }: { mode: 'order' | 'statement' }) {
   const { data, error, loading } = useAsync(async () => {
     if (mode === 'order') {
       const order = await getOrder(id);
-      return order ? { order, statement: null, orders: [] } : null;
+      return order ? { order, statement: null, quotation: null, orders: [] } : null;
+    }
+    if (mode === 'quotation') {
+      const quotation = await getQuotation(id);
+      return quotation ? { order: null, statement: null, quotation, orders: [] } : null;
     }
     const statement = await getStatement(id);
     if (!statement) return null;
-    return { order: null, statement, orders: await getOrdersByIds(statement.orderIds) };
+    return { order: null, statement, quotation: null, orders: await getOrdersByIds(statement.orderIds) };
   }, [mode, id]);
 
   const order = data?.order ?? null;
+  const quotation = data?.quotation ?? null;
   const kind = docKind ?? (order?.paymentStatus === 'paid' && order.receiptNo ? 'receipt' : 'delivery');
 
   const bill: BillData | null = useMemo(() => {
     if (!data) return null;
     if (data.order) return billFromOrder(data.order, kind, zoneById(data.order.zoneId), driverById(data.order.driverId));
+    if (data.quotation) return billFromQuotation(data.quotation, zoneById(data.quotation.zoneId), driverById(data.quotation.driverId));
     if (data.statement) return billFromStatement(data.statement, data.orders);
     return null;
   }, [data, kind, zoneById, driverById]);
@@ -75,7 +82,7 @@ export default function BillPage({ mode }: { mode: 'order' | 'statement' }) {
   if (error) return <div className="p-4"><ErrorBox message={error} /></div>;
   if (!bill) return <div className="p-4"><ErrorBox message="ไม่พบเอกสาร" /></div>;
 
-  const backTo = order ? `/orders/${order.id}` : '/statements';
+  const backTo = order ? `/orders/${order.id}` : quotation ? `/quotations/${quotation.id}` : '/statements';
 
   const savePng = async () => {
     if (!sheetRef.current) return;
@@ -165,10 +172,24 @@ export default function BillPage({ mode }: { mode: 'order' | 'statement' }) {
         <div className="no-print mx-auto mt-3 max-w-4xl px-3">
           <div className="flex flex-wrap items-center gap-3 rounded border border-emerald-200 bg-success-soft px-4 py-3 text-sm text-emerald-800">
             <CheckCircle2 size={18} aria-hidden />
-            <span className="flex-1">บันทึกออเดอร์เรียบร้อย พิมพ์บิลหรือบันทึกรูปส่งให้ลูกค้าได้เลย</span>
-            <Button variant="secondary" onClick={() => navigate('/new', { replace: true })}>
-              <Plus size={16} aria-hidden /> ออเดอร์ถัดไป
-            </Button>
+            {quotation ? (
+              <>
+                <span className="flex-1">บันทึกใบเสนอราคาเรียบร้อย พิมพ์หรือบันทึกรูปส่งให้ลูกค้าได้เลย</span>
+                <Button onClick={() => navigate(`/new?quotation=${quotation.id}`, { replace: true })}>
+                  สร้างออเดอร์จากใบเสนอราคานี้
+                </Button>
+                <Button variant="secondary" onClick={() => navigate('/quotations/new', { replace: true })}>
+                  <Plus size={16} aria-hidden /> ใบเสนอราคาถัดไป
+                </Button>
+              </>
+            ) : (
+              <>
+                <span className="flex-1">บันทึกออเดอร์เรียบร้อย พิมพ์บิลหรือบันทึกรูปส่งให้ลูกค้าได้เลย</span>
+                <Button variant="secondary" onClick={() => navigate('/new', { replace: true })}>
+                  <Plus size={16} aria-hidden /> ออเดอร์ถัดไป
+                </Button>
+              </>
+            )}
           </div>
         </div>
       ) : null}

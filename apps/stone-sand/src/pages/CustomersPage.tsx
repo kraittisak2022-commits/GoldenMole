@@ -249,6 +249,12 @@ function CustomerDetail({
           >
             <Plus size={16} aria-hidden /> สร้างออเดอร์
           </Link>
+          <Link
+            to={`/quotations/new?customer=${c.id}`}
+            className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded border border-border bg-surface px-4 text-sm font-medium text-ink hover:bg-subtle"
+          >
+            <Plus size={16} aria-hidden /> ใบเสนอราคา
+          </Link>
           {balance ? (
             <Link
               to={`/statements?customer=${c.id}`}

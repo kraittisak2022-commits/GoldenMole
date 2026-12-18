@@ -62,17 +62,19 @@ const SIGNERS: Record<BillData['kind'], [string, string]> = {
   delivery: ['ผู้รับสินค้า', 'ผู้ส่งสินค้า'],
   receipt: ['ผู้จ่ายเงิน', 'ผู้รับเงิน'],
   statement: ['ผู้รับวางบิล', 'ผู้วางบิล'],
+  quotation: ['ผู้สั่งซื้อ / ผู้อนุมัติ', 'ผู้เสนอราคา'],
 };
 
 const BillDocument = forwardRef<HTMLDivElement, Props>(function BillDocument({ bill: b, copy, company, payment, size = 'a5' }, ref) {
   const L = LAYOUT[size];
   const title = DOC_TITLE[b.kind];
   const statement = b.kind === 'statement';
+  const quotation = b.kind === 'quotation';
   const discountCol = !statement && b.lines.some((l) => !!l.discount);
   const partlyPaid = !b.paid && (b.paidAmount ?? 0) > 0;
   const due = partlyPaid ? Math.max(0, b.total - (b.paidAmount ?? 0)) : b.total;
   // A credit delivery note is paid later through its statement, so its QR carries no amount.
-  const payNow = !b.paid && !b.cancelled && due > 0 && (statement || b.paymentMethod !== 'credit');
+  const payNow = !quotation && !b.paid && !b.cancelled && due > 0 && (statement || b.paymentMethod !== 'credit');
   const showPromptPay = payNow && !!payment.promptPayId;
   const ppPayload = showPromptPay ? promptPayPayload(payment.promptPayId, due) : null;
   // Cash and transfer bills name the method outright and carry no receiving QR in the header.
@@ -82,7 +84,7 @@ const BillDocument = forwardRef<HTMLDivElement, Props>(function BillDocument({ b
     : '';
   // Cash is paid in hand, so the header lists no bank account or QR at all.
   const cashBill = !statement && b.paymentMethod === 'cash';
-  const showPayChannel = !b.paid && !b.cancelled && !cashBill && !!(billQr || payment.bankAccountNo);
+  const showPayChannel = !quotation && !b.paid && !b.cancelled && !cashBill && !!(billQr || payment.bankAccountNo);
   const qrIsBill = !!billQr && billQr !== payment.qrPayload.trim();
   const billRef = qrIsBill ? qrReference(b.docNo) : '';
   const qrAmount = qrIsBill && payNow ? due : 0;
@@ -163,6 +165,7 @@ const BillDocument = forwardRef<HTMLDivElement, Props>(function BillDocument({ b
             <dd className="text-right font-semibold tabular-nums">{b.docNo}</dd>
             <dt className="text-slate-500">วันที่</dt>
             <dd className="text-right tabular-nums">{formatDateTh(b.date)}</dd>
+            {b.validUntil ? <Pair label="ยืนราคาถึง" value={formatDateTh(b.validUntil)} /> : null}
             {b.period ? (
               <>
                 <dt className="text-slate-500">รอบบิล</dt>
@@ -257,7 +260,13 @@ const BillDocument = forwardRef<HTMLDivElement, Props>(function BillDocument({ b
               ({bahtText(b.total)})
             </div>
 
-            {statement ? (
+            {quotation ? (
+              <div className="text-[11.5px] text-slate-700">
+                <p className="font-semibold text-slate-900">เงื่อนไขการเสนอราคา</p>
+                <p>การชำระเงิน: {b.paymentMethod ? PAYMENT_METHOD_LABEL[b.paymentMethod] : 'ตามตกลง'}</p>
+                {b.validUntil ? <p>ยืนราคาถึงวันที่ {formatDateTh(b.validUntil)}</p> : null}
+              </div>
+            ) : statement ? (
               <div className="text-[11.5px] text-slate-700">
                 <p className="font-semibold text-slate-900">การชำระเงิน</p>
                 {b.paid ? (

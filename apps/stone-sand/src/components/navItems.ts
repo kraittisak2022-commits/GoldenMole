@@ -1,4 +1,15 @@
-import { BarChart3, ClipboardList, FileCheck2, LayoutDashboard, Settings, Truck, Users, Wallet, type LucideIcon } from 'lucide-react';
+import {
+  BarChart3,
+  ClipboardList,
+  FileCheck2,
+  FileSpreadsheet,
+  LayoutDashboard,
+  Settings,
+  Truck,
+  Users,
+  Wallet,
+  type LucideIcon,
+} from 'lucide-react';
 
 export interface NavItem {
   to: string;
@@ -10,6 +21,7 @@ export interface NavItem {
 export const NAV_ITEMS: NavItem[] = [
   { to: '/', label: 'หน้าหลัก', icon: LayoutDashboard, end: true },
   { to: '/orders', label: 'ออเดอร์', icon: ClipboardList },
+  { to: '/quotations', label: 'ใบเสนอราคา', icon: FileSpreadsheet },
   { to: '/customers', label: 'ลูกค้า', icon: Users },
   { to: '/statements', label: 'เคลียร์บิล', icon: FileCheck2 },
   { to: '/driver-pay', label: 'เคลียร์ค่ารถ', icon: Wallet },

@@ -90,6 +90,10 @@ describe('matchesSearch', () => {
   it('finds by the customer ชื่อเรียก', () => {
     expect(matchesSearch({ ...base, customerAliases: ['เสี่ยบาส'] }, 'บาส')).toBe(true);
   });
+
+  it('finds by linked quotation number', () => {
+    expect(matchesSearch({ ...base, quotationNo: 'QT2612-0005' }, 'qt2612')).toBe(true);
+  });
 });
 
 describe('summarizeOutstanding', () => {

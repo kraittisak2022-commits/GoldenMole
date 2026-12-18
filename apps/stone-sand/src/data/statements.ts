@@ -1,6 +1,6 @@
 import { supabase } from '../lib/supabase';
 import { scoped } from './sourceScope';
-import type { OrderSource, Statement, StatementPayment } from '../types';
+import type { OrderSource, QuotationStatus, Statement, StatementPayment } from '../types';
 
 const STATEMENT_SELECT =
   '*, links:ss_statement_orders(order_id),' +
@@ -120,12 +120,14 @@ export async function deleteStatement(id: string, by: string): Promise<void> {
 }
 
 export interface VerifyResult {
-  kind: 'order' | 'statement';
+  kind: 'order' | 'statement' | 'quotation';
   docNo: string;
   receiptNo?: string | null;
   date: string;
+  validUntil?: string | null;
   customer: string;
   total: number;
+  quotationStatus?: QuotationStatus;
   paymentStatus: 'unpaid' | 'paid' | 'credit';
   cleared: boolean;
   cancelled: boolean;

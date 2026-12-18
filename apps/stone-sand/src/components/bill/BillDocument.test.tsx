@@ -75,3 +75,49 @@ describe('BillDocument discount column', () => {
     expect(screen.getByText('คิวละ 50')).toBeInTheDocument();
   });
 });
+
+describe('BillDocument quotation', () => {
+  const quotationBill: BillData = {
+    ...bill('cod'),
+    kind: 'quotation',
+    docNo: 'QT6910-0001',
+    date: '2026-10-11',
+    validUntil: '2026-11-10',
+    paymentMethod: undefined,
+  };
+
+  it('shows quotation title, validUntil, terms, signer labels and hides payment QR', () => {
+    render(
+      <BillDocument
+        bill={quotationBill}
+        copy="original"
+        company={company}
+        payment={{ ...payment, promptPayId: '0800000000' }}
+      />,
+    );
+    expect(screen.getByText('ใบเสนอราคา')).toBeInTheDocument();
+    expect(screen.getByText('ยืนราคาถึง')).toBeInTheDocument();
+    expect(screen.getByText('10/11/2569')).toBeInTheDocument();
+    expect(screen.getByText('เงื่อนไขการเสนอราคา')).toBeInTheDocument();
+    expect(screen.getByText('การชำระเงิน: ตามตกลง')).toBeInTheDocument();
+    expect(screen.getByText('ยืนราคาถึงวันที่ 10/11/2569')).toBeInTheDocument();
+    expect(screen.getByText('ผู้สั่งซื้อ / ผู้อนุมัติ')).toBeInTheDocument();
+    expect(screen.getByText('ผู้เสนอราคา')).toBeInTheDocument();
+    expect(screen.queryByLabelText('QR รับเงิน')).not.toBeInTheDocument();
+    expect(screen.queryByText('ช่องทางรับเงิน')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('QR พร้อมเพย์')).not.toBeInTheDocument();
+  });
+
+  it('shows explicit payment method label on quotation when set', () => {
+    render(
+      <BillDocument
+        bill={{ ...quotationBill, paymentMethod: 'transfer', validUntil: null }}
+        copy="original"
+        company={company}
+        payment={payment}
+      />,
+    );
+    expect(screen.getByText('การชำระเงิน: โอนเงิน')).toBeInTheDocument();
+    expect(screen.queryByText('ยืนราคาถึง')).not.toBeInTheDocument();
+  });
+});

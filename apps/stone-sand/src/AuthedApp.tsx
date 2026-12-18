@@ -16,11 +16,17 @@ import StatementsPage from './pages/StatementsPage';
 const loadNewOrder = () => import('./pages/new-order/NewOrderPage');
 const loadOrderDetail = () => import('./pages/OrderDetailPage');
 const loadBill = () => import('./pages/BillPage');
+const loadQuotations = () => import('./pages/quotations/QuotationsPage');
+const loadQuotationDetail = () => import('./pages/quotations/QuotationDetailPage');
+const loadNewQuotation = () => import('./pages/quotations/NewQuotationPage');
 
 const NewOrderPage = lazy(retryImport(loadNewOrder));
 const OrderDetailPage = lazy(retryImport(loadOrderDetail));
 const BillPage = lazy(retryImport(loadBill));
 const BillSummaryPage = lazy(retryImport(() => import('./pages/bill-summary/BillSummaryPage')));
+const QuotationsPage = lazy(retryImport(loadQuotations));
+const QuotationDetailPage = lazy(retryImport(loadQuotationDetail));
+const NewQuotationPage = lazy(retryImport(loadNewQuotation));
 
 const lazyPage = (node: ReactNode) => <Suspense fallback={<Loading page />}>{node}</Suspense>;
 
@@ -28,7 +34,7 @@ const lazyPage = (node: ReactNode) => <Suspense fallback={<Loading page />}>{nod
 function usePrefetchPages() {
   useEffect(() => {
     const prefetch = () => {
-      for (const load of [loadNewOrder, loadOrderDetail, loadBill]) load().catch(() => undefined);
+      for (const load of [loadNewOrder, loadOrderDetail, loadBill, loadQuotations, loadNewQuotation]) load().catch(() => undefined);
     };
     if ('requestIdleCallback' in window) {
       const id = window.requestIdleCallback(prefetch, { timeout: 4000 });
@@ -70,6 +76,9 @@ export default function AuthedApp() {
           <Route index element={<DashboardPage />} />
           <Route path="orders" element={<OrdersPage />} />
           <Route path="orders/:id" element={lazyPage(<OrderDetailPage />)} />
+          <Route path="quotations" element={lazyPage(<QuotationsPage />)} />
+          <Route path="quotations/new" element={lazyPage(<NewQuotationPage />)} />
+          <Route path="quotations/:id" element={lazyPage(<QuotationDetailPage />)} />
           <Route path="customers" element={<CustomersPage />} />
           <Route path="statements" element={<StatementsPage />} />
           <Route path="driver-pay" element={<DriverPayPage />} />
@@ -80,6 +89,7 @@ export default function AuthedApp() {
           <Route path="new" element={lazyPage(<NewOrderPage />)} />
           <Route path="bill/order/:id" element={lazyPage(<BillPage mode="order" />)} />
           <Route path="bill/statement/:id" element={lazyPage(<BillPage mode="statement" />)} />
+          <Route path="bill/quotation/:id" element={lazyPage(<BillPage mode="quotation" />)} />
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

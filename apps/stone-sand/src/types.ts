@@ -173,6 +173,70 @@ export interface Order {
   items: OrderItem[];
   statementId?: string | null;
   driverPayoutId?: string | null;
+  quotationId?: string | null;
+  quotationNo?: string | null;
+}
+
+export type QuotationStatus = 'open' | 'approved' | 'ordered' | 'cancelled';
+
+export const QUOTATION_STATUS_LABEL: Record<QuotationStatus, string> = {
+  open: 'เปิดอยู่',
+  approved: 'อนุมัติแล้ว',
+  ordered: 'เปิดออเดอร์แล้ว',
+  cancelled: 'ยกเลิก',
+};
+
+export interface LinkedQuotationOrder {
+  id: string;
+  orderNo: string;
+  orderDate: string;
+  total: number;
+  paymentStatus: PaymentStatus;
+  deliveryStatus: DeliveryStatus;
+  cancelled: boolean;
+}
+
+export interface Quotation {
+  id: string;
+  quotationNo: string;
+  source: OrderSource;
+  quotationDate: string;
+  validUntil: string | null;
+  customerId: string;
+  customer: CustomerSnapshot;
+  /** From the live customer record, for search only; never part of the bill snapshot. */
+  customerAliases?: string[];
+  fulfillment: Fulfillment;
+  deliveryAddress: string;
+  pinLat: number | null;
+  pinLng: number | null;
+  zoneId: string | null;
+  roadDistanceKm: number | null;
+  truckSize: TruckSize | null;
+  trips: number;
+  driverId: string | null;
+  driverWage: number;
+  driverWageManual?: boolean;
+  feePerCubic: number;
+  feePerTrip: number;
+  remoteSurcharge: number;
+  deliveryDiscount: number;
+  discountType: DiscountType;
+  discountValue: number;
+  subtotal: number;
+  deliveryTotal: number;
+  discountAmount: number;
+  total: number;
+  paymentMethod: PaymentMethod | null;
+  loads: Record<string, { perTrip: number; trips: number }>;
+  status: QuotationStatus;
+  note: string;
+  verifyToken: string;
+  statusLog: StatusLogEntry[];
+  createdBy: string | null;
+  createdAt: string;
+  items: OrderItem[];
+  orders?: LinkedQuotationOrder[];
 }
 
 export interface DriverPayoutOrder {

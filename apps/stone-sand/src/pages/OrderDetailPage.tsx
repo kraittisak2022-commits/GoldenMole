@@ -19,6 +19,7 @@ import {
 import { useAuth } from '../auth/AuthProvider';
 import { lineDiscount, totalCubic } from '../calc/pricing';
 import DeliveryMap from '../components/map/DeliveryMap';
+import DocumentPickerModal from '../components/DocumentPickerModal';
 import OrderEditModal from '../components/OrderEditModal';
 import SourceBadge from '../components/SourceBadge';
 import Badge from '../components/ui/Badge';
@@ -31,6 +32,7 @@ import { ErrorBox, Loading } from '../components/ui/States';
 import Textarea from '../components/ui/Textarea';
 import { useCatalog } from '../context/CatalogProvider';
 import { deleteOrder, getOrder, markOrderPaid, markOrderUnpaid, setDeliveryStatus, updateOrderFields } from '../data/orders';
+import { linkOrderQuotation } from '../data/quotations';
 import { getStatement } from '../data/statements';
 import { useAsync } from '../hooks/useAsync';
 import { driverTripRate } from '../lib/driverPay';
@@ -73,6 +75,7 @@ export default function OrderDetailPage() {
     [order?.statementId, order?.total],
   );
   const [editing, setEditing] = useState(false);
+  const [pickingQuotation, setPickingQuotation] = useState(false);
 
   const [busy, setBusy] = useState('');
   const [actionError, setActionError] = useState('');
@@ -205,11 +208,18 @@ export default function OrderDetailPage() {
             <p className="text-sm text-muted">
               {formatDateShort(o.orderDate)}
               {o.receiptNo ? ` · ใบเสร็จ ${o.receiptNo}` : ''}
+              {o.quotationNo ? ` · ใบเสนอราคา ${o.quotationNo}` : ''}
               {o.createdBy ? ` · โดย ${o.createdBy}` : ''}
             </p>
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
+          <Link
+            to={`/new?fromOrder=${o.id}`}
+            className="inline-flex min-h-11 items-center gap-2 rounded border border-border bg-surface px-4 text-sm font-medium hover:bg-subtle"
+          >
+            <Copy size={16} aria-hidden /> สั่งซ้ำ / ดึงไปสร้างออเดอร์ใหม่
+          </Link>
           {isSuperAdmin ? (
             <Button variant="secondary" onClick={() => setEditing(true)} disabled={!!busy}>
               <Pencil size={16} aria-hidden /> แก้ไขออเดอร์
@@ -354,6 +364,42 @@ export default function OrderDetailPage() {
                 </Link>
               ) : null}
             </StatusRow>
+
+            {o.quotationId && o.quotationNo ? (
+              <StatusRow label="ใบเสนอราคา" badge={<Badge tone="success">เชื่อมแล้ว</Badge>}>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Link to={`/quotations/${o.quotationId}`} className="text-sm font-medium text-primary underline">
+                    {o.quotationNo}
+                  </Link>
+                  {!o.cancelled ? (
+                    <Button variant="secondary" onClick={() => setPickingQuotation(true)} disabled={!!busy}>
+                      เปลี่ยน
+                    </Button>
+                  ) : null}
+                  <Button
+                    variant="ghost"
+                    onClick={() => void run('unlink-quotation', () => linkOrderQuotation(o.id, null, by))}
+                    disabled={!!busy}
+                  >
+                    ยกเลิกการเชื่อม
+                  </Button>
+                </div>
+              </StatusRow>
+            ) : !o.cancelled ? (
+              <StatusRow label="ใบเสนอราคา" badge={<Badge tone="neutral">ยังไม่เชื่อม</Badge>}>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button variant="secondary" onClick={() => setPickingQuotation(true)} disabled={!!busy}>
+                    เชื่อมกับใบเสนอราคา
+                  </Button>
+                  <Link
+                    to={`/quotations/new?fromOrder=${o.id}&linkOrder=${o.id}`}
+                    className="inline-flex min-h-11 items-center gap-2 rounded border border-border bg-surface px-4 text-sm font-medium hover:bg-subtle"
+                  >
+                    ออกใบเสนอราคาจากออเดอร์นี้
+                  </Link>
+                </div>
+              </StatusRow>
+            ) : null}
           </div>
         </Card>
 
@@ -596,6 +642,14 @@ export default function OrderDetailPage() {
           }}
         />
       ) : null}
+
+      <DocumentPickerModal
+        open={pickingQuotation}
+        onClose={() => setPickingQuotation(false)}
+        mode="quotation-only"
+        sourceFilter={o.source}
+        onPickQuotation={(q) => void run('link-quotation', () => linkOrderQuotation(o.id, q.id, by))}
+      />
     </div>
   );
 }
@@ -631,6 +685,12 @@ function logLabel(e: StatusLogEntry, driverById: (id: string) => { name: string 
       return `ลบรายการจ่ายค่ารถ ${arg} (กลับเป็นค่ารถยังไม่จ่าย)`;
     case 'driver_cash':
       return `คนขับแจ้งเก็บเงินปลายทาง ${formatMoney(Number(arg))} บาท`;
+    case 'from_quotation':
+      return `เปิดออเดอร์จากใบเสนอราคา ${arg ?? ''}`;
+    case 'quotation_linked':
+      return `เชื่อมใบเสนอราคา ${arg ?? ''}`;
+    case 'quotation_unlinked':
+      return `ยกเลิกการเชื่อมใบเสนอราคา ${arg ?? ''}`;
     default:
       return driverById(arg)?.name ?? e.event;
   }

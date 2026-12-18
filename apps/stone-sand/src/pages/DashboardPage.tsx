@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { CalendarDays, ChevronLeft, ChevronRight, Plus } from 'lucide-react';
+import { CalendarDays, ChevronLeft, ChevronRight, FileText, Plus } from 'lucide-react';
 import { useAuth } from '../auth/AuthProvider';
 import OrderRow from '../components/OrderRow';
 import SourceBadge from '../components/SourceBadge';
@@ -73,7 +73,19 @@ export default function DashboardPage() {
   return (
     <div className="flex flex-col gap-6">
       <h1 className="sr-only">หน้าแรก</h1>
-      <div className="hidden justify-end md:flex">
+      <div className="hidden justify-end gap-2 md:flex">
+        <Link
+          to="/new?pickQuotation=1"
+          className="inline-flex min-h-12 items-center gap-2 rounded border border-border bg-surface px-4 text-sm font-medium text-ink hover:bg-subtle"
+        >
+          <FileText size={18} aria-hidden /> เปิดออเดอร์จากใบเสนอราคา
+        </Link>
+        <Link
+          to="/quotations/new"
+          className="inline-flex min-h-12 items-center gap-2 rounded border border-border bg-surface px-4 text-sm font-medium text-ink hover:bg-subtle"
+        >
+          <Plus size={18} aria-hidden /> สร้างใบเสนอราคา
+        </Link>
         <Link
           to="/new"
           className="inline-flex min-h-12 items-center gap-2 rounded bg-primary px-5 text-base font-medium text-primary-foreground hover:bg-primary-hover"

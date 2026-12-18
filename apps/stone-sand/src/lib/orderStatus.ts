@@ -43,6 +43,7 @@ export function matchesSearch(o: Order, query: string): boolean {
     (o.customerAliases ?? []).some((a) => a.toLowerCase().includes(q)) ||
     o.orderNo.toLowerCase().includes(q) ||
     (o.receiptNo ?? '').toLowerCase().includes(q) ||
+    (o.quotationNo ?? '').toLowerCase().includes(q) ||
     (digits.length >= 3 && o.customer.phone.replace(/\D/g, '').includes(digits))
   );
 }

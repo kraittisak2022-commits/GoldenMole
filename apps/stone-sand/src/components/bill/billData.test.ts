@@ -1,5 +1,5 @@
-import type { Order, Statement } from '../../types';
-import { billFromOrder, billFromStatement } from './billData';
+import type { Driver, Order, Quotation, Statement } from '../../types';
+import { billFromOrder, billFromQuotation, billFromStatement } from './billData';
 
 const order: Order = {
   id: 'o1',
@@ -99,6 +99,163 @@ describe('billFromOrder', () => {
     const bill = billFromOrder({ ...order, fulfillment: 'pickup', trips: 0, deliveryTotal: 0 }, 'delivery');
     expect(bill.lines).toHaveLength(1);
     expect(bill.delivery).toBeUndefined();
+  });
+
+  it('includes quotationNo in refs when present', () => {
+    const withQuote = { ...order, quotationNo: 'QT6910-0005' };
+    expect(billFromOrder(withQuote, 'delivery').refs).toEqual([
+      { label: 'ใบเสร็จ', value: 'RE6910-0001' },
+      { label: 'อ้างอิงใบเสนอราคา', value: 'QT6910-0005' },
+    ]);
+    expect(billFromOrder(withQuote, 'receipt').refs).toEqual([
+      { label: 'อ้างอิงใบส่งของ', value: 'DO6910-0001' },
+      { label: 'อ้างอิงใบเสนอราคา', value: 'QT6910-0005' },
+    ]);
+  });
+});
+
+describe('billFromQuotation', () => {
+  const driver: Driver = {
+    id: 'd1',
+    name: 'ลุงมี',
+    village: '',
+    routeGroup: 'north',
+    truckSize: 5,
+    truckCount: 1,
+    contacts: [],
+    contactNote: '',
+    wagePerTrip: 0,
+    active: true,
+    sortOrder: 1,
+  };
+
+  const quotation: Quotation = {
+    id: 'q1',
+    quotationNo: 'QT6910-0001',
+    source: 'shop',
+    quotationDate: '2026-10-08',
+    validUntil: '2026-11-07',
+    customerId: 'c1',
+    customer: order.customer,
+    fulfillment: 'delivery',
+    deliveryAddress: 'หมู่ 3',
+    pinLat: null,
+    pinLng: null,
+    zoneId: 'thung-hua',
+    roadDistanceKm: 8,
+    truckSize: 5,
+    trips: 2,
+    driverId: 'd1',
+    driverWage: 0,
+    feePerCubic: 40,
+    feePerTrip: 50,
+    remoteSurcharge: 100,
+    deliveryDiscount: 50,
+    discountType: 'percent',
+    discountValue: 10,
+    subtotal: 2000,
+    deliveryTotal: 400,
+    discountAmount: 430,
+    total: 1970,
+    paymentMethod: 'transfer',
+    loads: {},
+    status: 'approved',
+    note: 'ยืนราคา 30 วัน',
+    verifyToken: 'qtok',
+    statusLog: [],
+    createdBy: 'admin',
+    createdAt: '2026-10-08T02:00:00Z',
+    items: [
+      {
+        productId: 'small-stone',
+        name: 'หินเล็กคละ',
+        unit: 'คิว',
+        unitPrice: 400,
+        quantity: 5,
+        amount: 2000,
+        discountPerUnit: 40,
+      },
+    ],
+    orders: [
+      {
+        id: 'o1',
+        orderNo: 'DO6910-0001',
+        orderDate: '2026-10-09',
+        total: 1970,
+        paymentStatus: 'unpaid',
+        deliveryStatus: 'dispatched',
+        cancelled: false,
+      },
+      {
+        id: 'o-can',
+        orderNo: 'DO6910-0002',
+        orderDate: '2026-10-09',
+        total: 1970,
+        paymentStatus: 'unpaid',
+        deliveryStatus: 'dispatched',
+        cancelled: true,
+      },
+      {
+        id: 'o3',
+        orderNo: 'DO6910-0003',
+        orderDate: '2026-10-10',
+        total: 1970,
+        paymentStatus: 'paid',
+        deliveryStatus: 'delivered',
+        cancelled: false,
+      },
+    ],
+  };
+
+  it('maps items, per-unit discount, delivery lines, validUntil and active linked orders', () => {
+    const bill = billFromQuotation(quotation, thungHua, driver);
+    expect(bill.kind).toBe('quotation');
+    expect(bill.docNo).toBe('QT6910-0001');
+    expect(bill.date).toBe('2026-10-08');
+    expect(bill.validUntil).toBe('2026-11-07');
+    expect(bill.signDate).toBe('2026-10-08');
+    expect(bill.paid).toBe(false);
+    expect(bill.cancelled).toBe(false);
+    expect(bill.paymentMethod).toBe('transfer');
+    expect(bill.delivery).toEqual({
+      address: 'หมู่ 3',
+      zone: 'ทุ่งฮั้ว',
+      truck: 'รถ 5 คิว × 2 เที่ยว',
+      driver: 'ลุงมี',
+    });
+    expect(bill.lines).toMatchObject([
+      { description: 'หินเล็กคละ', quantity: 5, unit: 'คิว', unitPrice: 400, discount: 200, discountPerUnit: 40, amount: 2000 },
+      { description: 'ค่าขนส่ง ต.ทุ่งฮั้ว', quantity: 5, unit: 'คิว', unitPrice: 40, amount: 200 },
+      { description: 'ค่าขนส่งเพิ่มตามระยะทาง', detail: 'รถ 5 คิว', quantity: 2, unit: 'เที่ยว', unitPrice: 50, amount: 100 },
+      { description: 'ค่าขนส่งเพิ่ม (พื้นที่ห่างไกล)', amount: 100 },
+    ]);
+    expect(bill.gross).toBe(2400);
+    expect(bill.discountLabel).toBe('ส่วนลด + ส่วนลดค่าส่ง + ส่วนลด 10% (ค่าสินค้า)');
+    expect(bill.discountAmount).toBe(430);
+    expect(bill.total).toBe(1970);
+    expect(bill.refs).toEqual([{ label: 'อ้างอิงออเดอร์', value: 'DO6910-0001, DO6910-0003' }]);
+  });
+
+  it('marks cancelled quotations and omits empty paymentMethod or delivery on pickup', () => {
+    const cancelledPickup = billFromQuotation({
+      ...quotation,
+      fulfillment: 'pickup',
+      trips: 0,
+      deliveryTotal: 0,
+      deliveryDiscount: 0,
+      discountAmount: 200,
+      total: 1800,
+      paymentMethod: null,
+      validUntil: null,
+      status: 'cancelled',
+      orders: [],
+    });
+    expect(cancelledPickup.cancelled).toBe(true);
+    expect(cancelledPickup.paymentMethod).toBeUndefined();
+    expect(cancelledPickup.validUntil).toBeNull();
+    expect(cancelledPickup.delivery).toBeUndefined();
+    expect(cancelledPickup.lines).toHaveLength(1);
+    expect(cancelledPickup.refs).toEqual([]);
   });
 });
 

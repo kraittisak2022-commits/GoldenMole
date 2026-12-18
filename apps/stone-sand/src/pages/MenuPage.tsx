@@ -1,5 +1,5 @@
 import { Link, useLocation } from 'react-router-dom';
-import { LogOut, Plus } from 'lucide-react';
+import { FilePlus2, LogOut, Plus } from 'lucide-react';
 import { useAuth } from '../auth/AuthProvider';
 import InstallApp from '../components/InstallApp';
 import { NAV_ITEMS, navItemFor, type NavItem } from '../components/navItems';
@@ -9,12 +9,17 @@ import PageHeader from '../components/ui/PageHeader';
 import { useCatalog } from '../context/CatalogProvider';
 import { listCustomers } from '../data/customers';
 import { listDriverUnpaidOrders, listOrders } from '../data/orders';
+import { listQuotations } from '../data/quotations';
 import { listStatements } from '../data/statements';
 import { useAsync } from '../hooks/useAsync';
 import { toIsoDate } from '../lib/format';
 import { menuHints, type MenuCounts } from '../lib/menuHints';
 
-const MENU_ITEMS: NavItem[] = [...NAV_ITEMS, { to: '/new', label: 'สร้างออเดอร์', icon: Plus }];
+const MENU_ITEMS: NavItem[] = [
+  ...NAV_ITEMS,
+  { to: '/new', label: 'สร้างออเดอร์', icon: Plus },
+  { to: '/quotations/new', label: 'สร้างใบเสนอราคา', icon: FilePlus2 },
+];
 
 function value<T>(r: PromiseSettledResult<T>): T | undefined {
   return r.status === 'fulfilled' ? r.value : undefined;
@@ -24,9 +29,10 @@ function value<T>(r: PromiseSettledResult<T>): T | undefined {
 function useMenuCounts(): MenuCounts {
   const { data } = useAsync(async (): Promise<MenuCounts> => {
     const today = toIsoDate();
-    const [todayOrders, waiting, customers, statements, driverUnpaid] = await Promise.allSettled([
+    const [todayOrders, waiting, quotations, customers, statements, driverUnpaid] = await Promise.allSettled([
       listOrders({ from: today, to: today }),
       listOrders({ deliveryStatuses: ['waiting', 'dispatched'], limit: 200 }),
+      listQuotations({ statuses: ['open', 'approved'] }),
       listCustomers(),
       listStatements(),
       listDriverUnpaidOrders(),
@@ -34,6 +40,7 @@ function useMenuCounts(): MenuCounts {
     return {
       ordersToday: value(todayOrders)?.filter((o) => !o.cancelled).length,
       waitingDelivery: value(waiting)?.length,
+      openQuotations: value(quotations)?.length,
       customers: value(customers)?.length,
       openStatements: value(statements)?.filter((s) => s.status === 'open').length,
       driverUnpaid: value(driverUnpaid)?.length,

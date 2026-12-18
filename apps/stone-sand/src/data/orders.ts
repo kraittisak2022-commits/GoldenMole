@@ -19,7 +19,8 @@ import { toSnapshot } from './customers';
 const num = (v: unknown) => (v == null ? 0 : Number(v));
 const numOrNull = (v: unknown) => (v == null ? null : Number(v));
 
-const ORDER_SELECT = '*, items:ss_order_items(*), stmt:ss_statement_orders(statement_id), cust:ss_customers(aliases)';
+const ORDER_SELECT =
+  '*, items:ss_order_items(*), stmt:ss_statement_orders(statement_id), cust:ss_customers(aliases), quo:ss_quotations(id, quotation_no)';
 
 function mapItem(row: any): OrderItem {
   return {
@@ -36,6 +37,7 @@ function mapItem(row: any): OrderItem {
 
 export function mapOrder(row: any): Order {
   const stmt = Array.isArray(row.stmt) ? row.stmt[0] : row.stmt;
+  const quo = Array.isArray(row.quo) ? row.quo[0] : row.quo;
   const items = Array.isArray(row.items) ? [...row.items] : [];
   items.sort((a: any, b: any) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
   return {
@@ -92,6 +94,8 @@ export function mapOrder(row: any): Order {
     items: items.map(mapItem),
     statementId: stmt?.statement_id ?? null,
     driverPayoutId: row.driver_payout_id ?? null,
+    quotationId: row.quotation_id ?? quo?.id ?? null,
+    quotationNo: quo?.quotation_no ?? null,
   };
 }
 
@@ -189,6 +193,7 @@ export interface OrderDraft {
   driverWage: number;
   driverWageManual: boolean;
   note: string;
+  quotationId?: string | null;
 }
 
 export function draftTotals(
@@ -244,6 +249,7 @@ export async function createOrder(d: OrderDraft, by: string): Promise<Order> {
     driver_wage: delivery ? d.driverWage : 0,
     driver_wage_manual: delivery && d.driverWageManual,
     note: d.note.trim(),
+    quotation_id: d.quotationId ?? null,
   };
   const items = d.items
     .filter((it) => it.quantity > 0)
