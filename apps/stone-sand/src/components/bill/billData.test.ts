@@ -101,6 +101,41 @@ describe('billFromOrder', () => {
     expect(bill.delivery).toBeUndefined();
   });
 
+  it('renders 0-trip lump-sum delivery lines and labels without 0 เที่ยว', () => {
+    const bulkOrder: Order = {
+      ...order,
+      truckSize: null,
+      trips: 0,
+      feePerCubic: 40,
+      feePerTrip: 0,
+      remoteSurcharge: 500,
+      subtotal: 10000,
+      deliveryTotal: 1500,
+      discountValue: 0,
+      discountAmount: 0,
+      total: 11500,
+      items: [{ productId: 'small-stone', name: 'หินเล็กคละ', unit: 'คิว', unitPrice: 400, quantity: 25, amount: 10000 }],
+    };
+    const bill = billFromOrder(bulkOrder, 'delivery', thungHua);
+    expect(bill.delivery?.truck).toBe('เหมาจำนวนคิว');
+    expect(bill.lines).toMatchObject([
+      { description: 'หินเล็กคละ', quantity: 25, unit: 'คิว', unitPrice: 400, amount: 10000 },
+      { description: 'ค่าขนส่ง ต.ทุ่งฮั้ว', quantity: 25, unit: 'คิว', unitPrice: 40, amount: 1000 },
+      { description: 'ค่าขนส่งเพิ่ม (พื้นที่ห่างไกล)', amount: 500 },
+    ]);
+    expect(bill.gross - bill.discountAmount).toBe(bill.total);
+
+    const pureLumpDelivery = billFromOrder(
+      { ...bulkOrder, feePerCubic: 0, remoteSurcharge: 1500, deliveryTotal: 1500, total: 11500 },
+      'delivery',
+      thungHua,
+    );
+    expect(pureLumpDelivery.lines).toMatchObject([
+      { description: 'หินเล็กคละ', amount: 10000 },
+      { description: 'ค่าขนส่งเหมา ต.ทุ่งฮั้ว', amount: 1500 },
+    ]);
+  });
+
   it('includes quotationNo in refs when present', () => {
     const withQuote = { ...order, quotationNo: 'QT6910-0005' };
     expect(billFromOrder(withQuote, 'delivery').refs).toEqual([

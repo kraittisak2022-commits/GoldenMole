@@ -84,14 +84,14 @@ function buildDocumentLines(src: LineSource, zone?: Zone, driver?: Driver) {
   });
   const itemDiscount = src.items.reduce((s, it) => s + lineDiscount(it.unitPrice, it.quantity, it.discountPerUnit), 0);
   const billDiscountPart = src.discountAmount - itemDiscount - src.deliveryDiscount > 0.004;
-  if (src.fulfillment === 'delivery' && src.trips > 0) {
+  if (src.fulfillment === 'delivery' && (src.trips > 0 || src.feePerCubic > 0 || src.remoteSurcharge > 0)) {
     const zoneFee = `ค่าขนส่ง${zone ? ` ต.${zone.name}` : ''}`;
-    const truck = src.truckSize ? `รถ ${src.truckSize} คิว` : undefined;
+    const truck = src.truckSize && src.trips > 0 ? `รถ ${src.truckSize} คิว` : undefined;
     if (src.feePerCubic > 0) {
       const cubic = totalCubic(src.items);
       lines.push({ description: zoneFee, quantity: cubic, unit: 'คิว', unitPrice: src.feePerCubic, amount: round2(src.feePerCubic * cubic) });
     }
-    if (src.feePerTrip > 0 || !(src.feePerCubic > 0)) {
+    if (src.trips > 0 && (src.feePerTrip > 0 || !(src.feePerCubic > 0))) {
       lines.push({
         description: src.feePerCubic > 0 ? 'ค่าขนส่งเพิ่มตามระยะทาง' : zoneFee,
         detail: truck,
@@ -101,7 +101,11 @@ function buildDocumentLines(src: LineSource, zone?: Zone, driver?: Driver) {
         amount: src.feePerTrip * src.trips,
       });
     }
-    if (src.remoteSurcharge > 0) lines.push({ description: 'ค่าขนส่งเพิ่ม (พื้นที่ห่างไกล)', amount: src.remoteSurcharge });
+    if (src.remoteSurcharge > 0) {
+      const surchargeLabel =
+        src.trips === 0 && !(src.feePerCubic > 0) ? `ค่าขนส่งเหมา${zone ? ` ต.${zone.name}` : ''}` : 'ค่าขนส่งเพิ่ม (พื้นที่ห่างไกล)';
+      lines.push({ description: surchargeLabel, amount: src.remoteSurcharge });
+    }
   }
 
   const delivery =
@@ -109,7 +113,7 @@ function buildDocumentLines(src: LineSource, zone?: Zone, driver?: Driver) {
       ? {
           address: src.deliveryAddress,
           zone: zone?.name ?? '',
-          truck: src.truckSize ? `รถ ${src.truckSize} คิว × ${src.trips} เที่ยว` : '',
+          truck: src.trips > 0 && src.truckSize ? `รถ ${src.truckSize} คิว × ${src.trips} เที่ยว` : src.trips === 0 ? 'เหมาจำนวนคิว' : '',
           driver: driver?.name ?? '',
         }
       : undefined;
@@ -193,7 +197,7 @@ export function billFromStatement(s: Statement, orders: Order[]): BillData {
     description: `${o.orderNo}${o.receiptNo ? ` / ${o.receiptNo}` : ''}`,
     detail: [
       o.items.map((it) => `${it.name} ${formatNumber(it.quantity)} ${it.unit}`).join(', '),
-      o.fulfillment === 'delivery' ? `ส่ง ${o.trips} เที่ยว` : 'มารับเอง',
+      o.fulfillment === 'delivery' ? (o.trips > 0 ? `ส่ง ${o.trips} เที่ยว` : 'จัดส่ง (เหมา)') : 'มารับเอง',
     ].join(' · '),
     date: o.orderDate,
     amount: o.total,

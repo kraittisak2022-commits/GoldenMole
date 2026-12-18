@@ -1,5 +1,5 @@
 import { lineAmount, unitPriceFor } from '../../calc/pricing';
-import { totalTrips, truckFits, truckForLoads, type Load } from '../../calc/trips';
+import { loadQuantity, totalTrips, truckFits, truckForLoads, type Load } from '../../calc/trips';
 import type { OrderDraft } from '../../data/orders';
 import type { Customer, DiscountType, Fulfillment, OrderItem, OrderSource, PaymentMethod, Product, TruckSize } from '../../types';
 
@@ -154,9 +154,14 @@ export function totalQuantity(quantities: Record<string, number>): number {
 }
 
 export function quantitiesOf(loads: Record<string, Load>): Record<string, number> {
-  return Object.fromEntries(
-    Object.entries(loads).map(([id, l]) => [id, Math.round(l.perTrip * l.trips * 10) / 10]),
-  );
+  return Object.fromEntries(Object.entries(loads).map(([id, l]) => [id, loadQuantity(l)]));
+}
+
+/** True when products have cubic quantity entered directly (ซื้อขายแบบเหมา) with zero truck trips. */
+export function isBulkOrder(s: Pick<WizardState, 'loads' | 'extraItems'>): boolean {
+  const hasProducts =
+    totalQuantity(quantitiesOf(s.loads)) > 0 || (s.extraItems?.some((it) => it.quantity > 0) ?? false);
+  return hasProducts && totalTrips(Object.values(s.loads)) === 0;
 }
 
 /**
@@ -196,8 +201,8 @@ export function validateStep(step: number, s: WizardState): string {
     case 'delivery':
       if (!s.pin && !s.deliveryAddress.trim()) return 'ปักหมุดหรือใส่ที่อยู่จัดส่ง';
       if (!s.zoneId) return 'เลือกตำบลที่จัดส่ง';
-      if (!s.driverId) return 'เลือกคนขับ';
-      if (!s.driverConfirmed) return 'ยืนยันว่ารถเข้าหน้างานได้และมีคิวว่าง';
+      if (!isBulkOrder(s) && !s.driverId) return 'เลือกคนขับ';
+      if (s.driverId && !s.driverConfirmed) return 'ยืนยันว่ารถเข้าหน้างานได้และมีคิวว่าง';
       return '';
     case 'summary':
       return s.paymentMethod ? '' : 'เลือกวิธีชำระเงิน';
@@ -220,6 +225,8 @@ export function defaultPaidNow(method: PaymentMethod): boolean {
 export function toDraft(s: WizardState, products: Product[], driverFeePerTrip: number): OrderDraft {
   if (!s.source || !s.customer || !s.fulfillment || !s.paymentMethod) throw new Error('ข้อมูลออเดอร์ยังไม่ครบ');
   const delivery = s.fulfillment === 'delivery';
+  const hasTrips = s.trips > 0;
+  const manualFee = editedDriverFee(s);
   return {
     source: s.source,
     orderDate: s.orderDate || null,
@@ -231,19 +238,19 @@ export function toDraft(s: WizardState, products: Product[], driverFeePerTrip: n
     pinLng: s.pin?.lng ?? null,
     zoneId: s.zoneId,
     roadDistanceKm: s.roadDistanceKm,
-    truckSize: delivery ? s.truckSize : null,
+    truckSize: delivery ? (hasTrips || s.driverId ? s.truckSize : null) : null,
     trips: delivery ? s.trips : 0,
     driverId: delivery ? s.driverId : null,
     feePerCubic: s.feePerCubic,
-    feePerTrip: s.feePerTrip,
+    feePerTrip: delivery && hasTrips ? s.feePerTrip : 0,
     remoteSurcharge: s.remoteSurcharge,
     deliveryDiscount: delivery ? s.deliveryDiscount : 0,
     discountType: s.discountType,
     discountValue: s.discountValue,
     paymentMethod: s.paymentMethod,
     paidNow: s.paymentMethod === 'credit' ? false : s.paidNow,
-    driverWage: delivery && s.driverId ? driverFeePerTrip * s.trips : 0,
-    driverWageManual: delivery && !!s.driverId && editedDriverFee(s) != null,
+    driverWage: delivery && s.driverId ? (hasTrips ? driverFeePerTrip * s.trips : (manualFee ?? 0)) : 0,
+    driverWageManual: delivery && !!s.driverId && manualFee != null,
     note: s.note,
     quotationId: s.quotationId,
   };

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Crosshair, Link2, Pencil, Phone, Wallet } from 'lucide-react';
 import { chargedKm, perKmFor, suggestTripFee } from '../../calc/deliveryFee';
 import { round2 } from '../../calc/pricing';
-import { truckFits, type Load } from '../../calc/trips';
+import { isTripLoad, loadQuantity, truckFits, type Load } from '../../calc/trips';
 import DeliveryMap, { type LatLng, type MapRoute } from '../../components/map/DeliveryMap';
 import Badge from '../../components/ui/Badge';
 import Button from '../../components/ui/Button';
@@ -29,7 +29,7 @@ import {
   type Zone,
 } from '../../types';
 import StepTitle from './StepTitle';
-import { driverFeeKey, editedDriverFee, quantitiesOf, totalQuantity, type WizardState } from './wizardState';
+import { driverFeeKey, editedDriverFee, isBulkOrder, quantitiesOf, totalQuantity, type WizardState } from './wizardState';
 
 interface Props {
   state: WizardState;
@@ -65,8 +65,9 @@ export default function StepDelivery({ state: s, patch, customer, zones, drivers
   const roadFailed = !!pinKey && roadFailedKey === pinKey;
   const measuringRoad = !!pinKey && !s.roadDistanceByRoad && !roadFailed;
   const [roadPath, setRoadPath] = useState<{ key: string; path: LatLng[] } | null>(null);
+  const bulkOnly = isBulkOrder(s);
   const suggestedPerCubic = zone ? zone.feePerCubic : null;
-  const suggestedPerTrip = zone ? suggestTripFee(s.roadDistanceKm, settings.delivery) : null;
+  const suggestedPerTrip = zone ? (bulkOnly ? 0 : suggestTripFee(s.roadDistanceKm, settings.delivery)) : null;
 
   useEffect(() => {
     if (s.feeTouched || suggestedPerCubic == null || suggestedPerTrip == null) return;
@@ -324,36 +325,45 @@ export default function StepDelivery({ state: s, patch, customer, zones, drivers
           />
         </Field>
 
-        <div>
-          <p className="mb-2 text-sm font-medium">ขนาดรถ</p>
-          <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="ขนาดรถ">
-            {([3, 5] as TruckSize[]).map((size) => (
-              <button
-                key={size}
-                type="button"
-                role="radio"
-                aria-checked={s.truckSize === size}
-                disabled={!truckFits(size, loadLines)}
-                onClick={() => setTruck(size)}
-                className={[
-                  'min-h-11 rounded border px-3 text-sm font-medium transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-40',
-                  s.truckSize === size ? 'border-primary bg-primary text-primary-foreground' : 'border-border hover:bg-subtle',
-                ].join(' ')}
-              >
-                รถ {size} คิว
-              </button>
-            ))}
+        {bulkOnly ? null : (
+          <div>
+            <p className="mb-2 text-sm font-medium">ขนาดรถ</p>
+            <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="ขนาดรถ">
+              {([3, 5] as TruckSize[]).map((size) => (
+                <button
+                  key={size}
+                  type="button"
+                  role="radio"
+                  aria-checked={s.truckSize === size}
+                  disabled={!truckFits(size, loadLines)}
+                  onClick={() => setTruck(size)}
+                  className={[
+                    'min-h-11 rounded border px-3 text-sm font-medium transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-40',
+                    s.truckSize === size ? 'border-primary bg-primary text-primary-foreground' : 'border-border hover:bg-subtle',
+                  ].join(' ')}
+                >
+                  รถ {size} คิว
+                </button>
+              ))}
+            </div>
+            {!truckFits(3, loadLines) ? (
+              <p className="mt-1.5 text-xs text-muted">สินค้าเที่ยวละ {formatNumber(largestPerTrip)} คิว ต้องใช้รถ 5 คิว</p>
+            ) : null}
           </div>
-          {!truckFits(3, loadLines) ? (
-            <p className="mt-1.5 text-xs text-muted">สินค้าเที่ยวละ {formatNumber(largestPerTrip)} คิว ต้องใช้รถ 5 คิว</p>
-          ) : null}
-        </div>
+        )}
 
         <div className="rounded bg-subtle px-3 py-2.5">
           <div className="flex items-center justify-between gap-3">
-            <p className="text-sm font-medium">
-              จำนวนเที่ยว <span className="text-base font-semibold tabular-nums">{s.trips}</span> เที่ยว
-            </p>
+            {bulkOnly ? (
+              <p className="text-sm font-medium">
+                ซื้อขายแบบเหมา · รวม <span className="text-base font-semibold tabular-nums">{formatNumber(cubic)}</span> คิว{' '}
+                <span className="text-xs font-normal text-muted">(ไม่ระบุเที่ยวรถ)</span>
+              </p>
+            ) : (
+              <p className="text-sm font-medium">
+                จำนวนเที่ยว <span className="text-base font-semibold tabular-nums">{s.trips}</span> เที่ยว
+              </p>
+            )}
             <button
               type="button"
               onClick={onEditProducts}
@@ -367,14 +377,14 @@ export default function StepDelivery({ state: s, patch, customer, zones, drivers
               <li key={l.id} className="flex justify-between gap-3">
                 <span className="truncate">{l.name}</span>
                 <span className="shrink-0 tabular-nums">
-                  {formatNumber(l.perTrip)} คิว × {l.trips} เที่ยว
+                  {isTripLoad(l) ? `${formatNumber(l.perTrip)} คิว × ${l.trips} เที่ยว` : `เหมา ${formatNumber(loadQuantity(l))} คิว`}
                 </span>
               </li>
             ))}
           </ul>
         </div>
 
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+        <div className={bulkOnly ? 'grid grid-cols-2 gap-3' : 'grid grid-cols-2 gap-3 sm:grid-cols-3'}>
           <Field id="f-fee-cubic" label="ค่าส่ง / คิว" hint={s.feeTouched && zone ? undefined : 'ตามตำบล'}>
             <NumberInput
               id="f-fee-cubic"
@@ -383,15 +393,17 @@ export default function StepDelivery({ state: s, patch, customer, zones, drivers
               onValueChange={(v) => patch({ feePerCubic: v, feeTouched: true })}
             />
           </Field>
-          <Field id="f-fee" label="เพิ่มตามระยะ / เที่ยว" hint={s.feeTouched && zone ? undefined : 'จากระยะถึงถนนใหญ่'}>
-            <NumberInput
-              id="f-fee"
-              value={s.feePerTrip}
-              placeholder="0"
-              onValueChange={(v) => patch({ feePerTrip: v, feeTouched: true })}
-            />
-          </Field>
-          <Field id="f-remote" label="ที่กันดาร (บวกเพิ่ม)">
+          {bulkOnly ? null : (
+            <Field id="f-fee" label="เพิ่มตามระยะ / เที่ยว" hint={s.feeTouched && zone ? undefined : 'จากระยะถึงถนนใหญ่'}>
+              <NumberInput
+                id="f-fee"
+                value={s.feePerTrip}
+                placeholder="0"
+                onValueChange={(v) => patch({ feePerTrip: v, feeTouched: true })}
+              />
+            </Field>
+          )}
+          <Field id="f-remote" label={bulkOnly ? 'ค่าส่งเหมา / บวกเพิ่ม' : 'ที่กันดาร (บวกเพิ่ม)'}>
             <NumberInput
               id="f-remote"
               value={s.remoteSurcharge}
@@ -417,19 +429,37 @@ export default function StepDelivery({ state: s, patch, customer, zones, drivers
 
       <section className="flex flex-col gap-3">
         <div>
-          <h3 className="font-medium">คนขับ</h3>
-          <p className="text-sm text-muted">โทรเช็คคิวก่อน แล้วเลือกคนขับ</p>
+          <h3 className="font-medium">{bulkOnly ? 'คนขับ (ไม่บังคับสำหรับงานเหมา)' : 'คนขับ'}</h3>
+          <p className="text-sm text-muted">
+            {bulkOnly ? 'งานเหมาข้ามขั้นเลือกคนขับได้ (ระบุคนขับและค่ารถภายหลังที่หน้ารายละเอียดออเดอร์ได้)' : 'โทรเช็คคิวก่อน แล้วเลือกคนขับ'}
+          </p>
         </div>
-        <DriverPayCard
-          zone={zone}
-          truckSize={s.truckSize}
-          trips={s.trips}
-          roadDistanceKm={s.roadDistanceKm}
-          delivery={settings.delivery}
-          otherSizeFits={truckFits(s.truckSize === 3 ? 5 : 3, loadLines)}
-          edited={editedDriverFee(s)}
-          onEdit={(perTrip) => patch({ driverFeeEdit: perTrip == null ? null : { perTrip, key: driverFeeKey(s) } })}
-        />
+        {bulkOnly ? (
+          selectedDriver ? (
+            <div className="rounded border border-primary/30 bg-primary-soft/40 p-3">
+              <Field id="f-driver-lump" label="ค่ารถคนขับเหมารวม (บาท · ไม่บังคับ)">
+                <NumberInput
+                  id="f-driver-lump"
+                  aria-label="ค่ารถคนขับเหมารวม (บาท)"
+                  value={editedDriverFee(s) ?? 0}
+                  placeholder="0"
+                  onValueChange={(v) => patch({ driverFeeEdit: v > 0 ? { perTrip: v, key: driverFeeKey(s) } : null })}
+                />
+              </Field>
+            </div>
+          ) : null
+        ) : (
+          <DriverPayCard
+            zone={zone}
+            truckSize={s.truckSize}
+            trips={s.trips}
+            roadDistanceKm={s.roadDistanceKm}
+            delivery={settings.delivery}
+            otherSizeFits={truckFits(s.truckSize === 3 ? 5 : 3, loadLines)}
+            edited={editedDriverFee(s)}
+            onEdit={(perTrip) => patch({ driverFeeEdit: perTrip == null ? null : { perTrip, key: driverFeeKey(s) } })}
+          />
+        )}
         <div className="flex flex-wrap gap-2">
           <Chip active={group === 'all'} onClick={() => setGroup('all')} count={groupCounts.all}>
             ทั้งหมด

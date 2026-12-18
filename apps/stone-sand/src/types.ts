@@ -228,7 +228,7 @@ export interface Quotation {
   discountAmount: number;
   total: number;
   paymentMethod: PaymentMethod | null;
-  loads: Record<string, { perTrip: number; trips: number }>;
+  loads: Record<string, { perTrip: number; trips: number; quantity?: number }>;
   status: QuotationStatus;
   note: string;
   verifyToken: string;

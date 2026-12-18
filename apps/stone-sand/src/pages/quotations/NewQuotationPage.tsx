@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, Check, FileInput, X } from 'lucide-react';
 import { useAuth } from '../../auth/AuthProvider';
 import { useVisibleSources } from '../../auth/useVisibleSources';
+import { loadQuantity } from '../../calc/trips';
 import DocumentPickerModal from '../../components/DocumentPickerModal';
 import Button from '../../components/ui/Button';
 import { ErrorBox, Loading } from '../../components/ui/States';
@@ -219,7 +220,7 @@ export default function NewQuotationPage() {
   const loadLines = useMemo(
     () =>
       products
-        .filter((p) => (state.loads[p.id]?.perTrip ?? 0) > 0 && (state.loads[p.id]?.trips ?? 0) > 0)
+        .filter((p) => loadQuantity(state.loads[p.id]) > 0)
         .map((p) => ({ id: p.id, name: p.name, ...state.loads[p.id] })),
     [products, state.loads],
   );

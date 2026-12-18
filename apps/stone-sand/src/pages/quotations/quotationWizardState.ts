@@ -124,6 +124,8 @@ export function toQuotationDraft(
     throw new Error('ข้อมูลใบเสนอราคายังไม่ครบ');
   }
   const delivery = state.fulfillment === 'delivery';
+  const hasTrips = state.trips > 0;
+  const manualFee = editedDriverFee(state);
   return {
     source: state.source,
     quotationDate: state.orderDate || null,
@@ -144,13 +146,13 @@ export function toQuotationDraft(
     pinLng: delivery ? (state.pin?.lng ?? null) : null,
     zoneId: delivery ? state.zoneId : null,
     roadDistanceKm: delivery ? state.roadDistanceKm : null,
-    truckSize: delivery ? state.truckSize : null,
+    truckSize: delivery ? (hasTrips || state.driverId ? state.truckSize : null) : null,
     trips: delivery ? state.trips : 0,
     driverId: delivery ? state.driverId : null,
-    driverWage: delivery && state.driverId ? driverFeePerTrip * state.trips : 0,
-    driverWageManual: delivery && !!state.driverId && editedDriverFee(state) != null,
+    driverWage: delivery && state.driverId ? (hasTrips ? driverFeePerTrip * state.trips : (manualFee ?? 0)) : 0,
+    driverWageManual: delivery && !!state.driverId && manualFee != null,
     feePerCubic: delivery ? state.feePerCubic : 0,
-    feePerTrip: delivery ? state.feePerTrip : 0,
+    feePerTrip: delivery && hasTrips ? state.feePerTrip : 0,
     remoteSurcharge: delivery ? state.remoteSurcharge : 0,
     deliveryDiscount: delivery ? state.deliveryDiscount : 0,
     discountType: state.discountType,

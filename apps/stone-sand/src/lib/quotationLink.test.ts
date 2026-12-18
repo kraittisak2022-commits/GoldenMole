@@ -205,4 +205,32 @@ describe('pullFieldsFromQuotation & pullFieldsFromOrder', () => {
     expect(pulledOrder.driverFeeEdit).toEqual({ perTrip: 350, key: 'wang-kaeo|3' });
     expect(pulledOrder.paidNow).toBe(false);
   });
+
+  it('preserves 0-trip lump-sum cubic loads when pulling a bulk delivery order or quotation', () => {
+    const bulkOrder: Order = {
+      ...baseOrder,
+      truckSize: null,
+      trips: 0,
+      feePerTrip: 0,
+      driverId: null,
+      driverWage: 0,
+      driverWageManual: false,
+      items: [{ productId: 'fill-sand', name: 'ทรายถม', unit: 'คิว', unitPrice: 300, quantity: 35, amount: 10500 }],
+    };
+    const pulled = pullFieldsFromOrder(bulkOrder);
+    expect(pulled.trips).toBe(0);
+    expect(pulled.loads).toEqual({ 'fill-sand': { perTrip: 0, trips: 0, quantity: 35 } });
+
+    const bulkQuote: Quotation = {
+      ...baseQuote,
+      truckSize: null,
+      trips: 0,
+      feePerTrip: 0,
+      loads: {},
+      items: [{ productId: 'small-stone', name: 'หินเล็กคละ', unit: 'คิว', unitPrice: 400, quantity: 50, amount: 20000 }],
+    };
+    expect(pullFieldsFromQuotation(bulkQuote).loads).toEqual({
+      'small-stone': { perTrip: 0, trips: 0, quantity: 50 },
+    });
+  });
 });

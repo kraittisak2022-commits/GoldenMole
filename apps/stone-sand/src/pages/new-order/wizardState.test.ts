@@ -4,6 +4,7 @@ import {
   driverFeeKey,
   editedDriverFee,
   initialWizardState,
+  isBulkOrder,
   quantitiesOf,
   stepIndex,
   toDraft,
@@ -78,6 +79,26 @@ describe('validateStep', () => {
     const s = state({ fulfillment: 'delivery', deliveryAddress: 'x', zoneId: 'thung-hua', driverId: 'drv-ko' });
     expect(validateStep(DELIVERY, s)).toMatch(/คิวว่าง/);
     expect(validateStep(DELIVERY, { ...s, driverConfirmed: true })).toBe('');
+  });
+
+  it('allows lump-sum cubic delivery without selecting a driver, or requires confirmation when a driver is picked', () => {
+    const bulkLoads = { 'small-stone': { perTrip: 0, trips: 0, quantity: 30 } };
+    const base = withDeliveryPlan(
+      state({
+        fulfillment: 'delivery',
+        loads: bulkLoads,
+        pin: { lat: 19.2, lng: 99.6 },
+        zoneId: 'thung-hua',
+      }),
+    );
+    expect(isBulkOrder(base)).toBe(true);
+    expect(base.trips).toBe(0);
+    expect(validateStep(PRODUCTS, base)).toBe('');
+    expect(validateStep(DELIVERY, base)).toBe('');
+
+    const withDriver = { ...base, driverId: 'drv-ko', driverTruckSize: 5 as const };
+    expect(validateStep(DELIVERY, withDriver)).toMatch(/คิวว่าง/);
+    expect(validateStep(DELIVERY, { ...withDriver, driverConfirmed: true })).toBe('');
   });
 
   it('accepts extraItems on the products step even without catalog loads', () => {
@@ -235,6 +256,59 @@ describe('toDraft', () => {
     expect(draft.items[0]).toMatchObject({ productId: 'small-stone', unitPrice: 280, amount: 1120 });
     expect(draft.items[1]).toMatchObject({ productId: null, name: 'ค่าบริการ', unitPrice: 500, amount: 500 });
   });
+
+  it('builds a 0-trip lump-sum delivery draft with null truckSize and optional lump-sum driverWage', () => {
+    const base = withDeliveryPlan(
+      state({
+        source: 'shop',
+        customer,
+        loads: { 'small-stone': { perTrip: 0, trips: 0, quantity: 25 } },
+        fulfillment: 'delivery',
+        pin: { lat: 19.2, lng: 99.6 },
+        zoneId: 'thung-hua',
+        feePerCubic: 40,
+        feePerTrip: 350,
+        remoteSurcharge: 500,
+        paymentMethod: 'transfer',
+        paidNow: false,
+      }),
+    );
+    const unassigned = toDraft(base, products, 450);
+    expect(unassigned.trips).toBe(0);
+    expect(unassigned.truckSize).toBeNull();
+    expect(unassigned.feePerTrip).toBe(0);
+    expect(unassigned.feePerCubic).toBe(40);
+    expect(unassigned.remoteSurcharge).toBe(500);
+    expect(unassigned.driverId).toBeNull();
+    expect(unassigned.driverWage).toBe(0);
+    expect(unassigned.items).toEqual([
+      {
+        productId: 'small-stone',
+        name: 'หินเล็กคละ เบอร์ 1-3',
+        unit: 'คิว',
+        unitPrice: 400,
+        quantity: 25,
+        amount: 10000,
+        discountPerUnit: 0,
+      },
+    ]);
+
+    const withDriver = {
+      ...base,
+      driverId: 'drv-ko',
+      driverTruckSize: 5 as const,
+      driverConfirmed: true,
+    };
+    const assigned = toDraft(
+      { ...withDriver, driverFeeEdit: { perTrip: 2500, key: driverFeeKey(withDriver) } },
+      products,
+      450,
+    );
+    expect(assigned.trips).toBe(0);
+    expect(assigned.truckSize).toBe(5);
+    expect(assigned.driverWage).toBe(2500);
+    expect(assigned.driverWageManual).toBe(true);
+  });
 });
 
 describe('withDeliveryPlan', () => {
@@ -269,10 +343,15 @@ describe('withDeliveryPlan', () => {
 });
 
 describe('quantitiesOf', () => {
-  it('multiplies คิวต่อเที่ยว by trips', () => {
-    expect(quantitiesOf({ 'small-stone': { perTrip: 3, trips: 2 }, 'fill-sand': { perTrip: 5, trips: 0 } })).toEqual({
+  it('multiplies คิวต่อเที่ยว by trips and reads direct cubic quantity for lump-sum loads', () => {
+    expect(
+      quantitiesOf({
+        'small-stone': { perTrip: 3, trips: 2 },
+        'fill-sand': { perTrip: 0, trips: 0, quantity: 18.5 },
+      }),
+    ).toEqual({
       'small-stone': 6,
-      'fill-sand': 0,
+      'fill-sand': 18.5,
     });
   });
 });

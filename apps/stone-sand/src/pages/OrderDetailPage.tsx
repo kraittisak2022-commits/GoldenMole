@@ -146,7 +146,7 @@ export default function OrderDetailPage() {
   const pickDriver = (value: string) => {
     setDriverId(value);
     const { perTrip } = driverTripRate(zone, o.truckSize, o.roadDistanceKm, settings.delivery);
-    if (value && perTrip) {
+    if (value && perTrip && o.trips > 0) {
       setWage(perTrip * o.trips);
       setWageManual(false);
     }
@@ -473,13 +473,18 @@ export default function OrderDetailPage() {
             </SectionTitle>
             <div className="mb-3 grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
               <Info label="ตำบล" value={zone?.name ?? '—'} />
-              <Info label="รถ" value={o.truckSize ? `${o.truckSize} คิว × ${o.trips}` : '—'} />
+              <Info
+                label="รถ"
+                value={o.trips > 0 && o.truckSize ? `${o.truckSize} คิว × ${o.trips}` : o.trips === 0 ? 'เหมาตามคิว' : '—'}
+              />
               <Info label="ระยะจากถนนใหญ่" value={o.roadDistanceKm != null ? `${formatNumber(o.roadDistanceKm)} กม.` : '—'} />
               {o.feePerCubic > 0 ? (
                 <Info
                   label="ค่าส่ง"
-                  value={`${formatNumber(o.feePerCubic)}/คิว${o.feePerTrip ? ` + ${formatNumber(o.feePerTrip)}/เที่ยว` : ''}`}
+                  value={`${formatNumber(o.feePerCubic)}/คิว${o.feePerTrip ? ` + ${formatNumber(o.feePerTrip)}/เที่ยว` : ''}${o.remoteSurcharge ? ` + เหมา ${formatNumber(o.remoteSurcharge)}` : ''}`}
                 />
+              ) : o.trips === 0 ? (
+                <Info label="ค่าส่งเหมา" value={formatNumber(o.deliveryTotal)} />
               ) : (
                 <Info label="ค่าส่ง/เที่ยว" value={formatNumber(o.feePerTrip)} />
               )}

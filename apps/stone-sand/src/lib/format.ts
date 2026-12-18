@@ -120,9 +120,11 @@ export function deliveryFeeFormula(f: {
 }): string {
   const parts: string[] = [];
   if (f.feePerCubic > 0) parts.push(`${formatNumber(f.feePerCubic)} × ${formatNumber(f.cubic)} คิว`);
-  if (f.feePerTrip > 0 || !(f.feePerCubic > 0)) parts.push(`${formatNumber(f.feePerTrip)} × ${f.trips} เที่ยว`);
+  if (f.trips > 0 && (f.feePerTrip > 0 || !(f.feePerCubic > 0 || f.remoteSurcharge > 0))) {
+    parts.push(`${formatNumber(f.feePerTrip)} × ${f.trips} เที่ยว`);
+  }
   if (f.remoteSurcharge > 0) parts.push(formatNumber(f.remoteSurcharge));
-  return parts.join(' + ');
+  return parts.length ? parts.join(' + ') : 'ไม่มีค่าส่ง';
 }
 
 export function googleMapsUrl(lat: number, lng: number): string {

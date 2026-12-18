@@ -83,7 +83,7 @@ function JobView({ token, job, onConfirmed }: { token: string; job: DriverJob; o
           <Row label="สินค้า">
             {job.items.map((it) => `${it.name} ${formatNumber(it.quantity)} ${it.unit}`).join(', ') || '-'}
           </Row>
-          {job.truckSize ? (
+          {job.truckSize && job.trips > 0 ? (
             <Row label="รถ">
               <span className="inline-flex items-center gap-1">
                 <Truck size={14} aria-hidden />

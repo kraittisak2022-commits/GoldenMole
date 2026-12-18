@@ -171,4 +171,11 @@ describe('driverMessage', () => {
   it('has no confirm link for cancelled orders', () => {
     expect(driverMessage({ ...base, driverToken: 'abc123', cancelled: true }, undefined, undefined)).not.toContain('/d/');
   });
+
+  it('formats 0-trip lump-sum delivery message without dividing by zero or printing 0 เที่ยว', () => {
+    const msg = driverMessage({ ...base, truckSize: null, trips: 0, driverWage: 2500 }, undefined, undefined);
+    expect(msg).toContain('จัดส่งแบบเหมา (ไม่ระบุเที่ยวรถ)');
+    expect(msg).toContain('ค่ารถรอบนี้: 2,500 บาท');
+    expect(msg).not.toContain('0 เที่ยว');
+  });
 });

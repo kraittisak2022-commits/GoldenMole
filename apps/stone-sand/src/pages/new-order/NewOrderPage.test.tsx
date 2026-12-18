@@ -420,4 +420,76 @@ describe('NewOrderPage quotation & order linkage', () => {
     expect(screen.queryByText(/เชื่อมกับใบเสนอราคา/)).not.toBeInTheDocument();
     expect(document.querySelector('[data-wizard-step="summary"]')).toBeInTheDocument();
   });
+
+  it('creates a lump-sum cubic order (กรอกจำนวนคิว เหมา) without entering trips or driver', async () => {
+    const user = userEvent.setup();
+    const { searchCustomers } = await import('../../data/customers');
+    vi.mocked(searchCustomers).mockResolvedValue([sampleCustomer]);
+    createOrderMock.mockResolvedValue(
+      sampleOrder({
+        id: 'ord-bulk',
+        fulfillment: 'delivery',
+        trips: 0,
+        truckSize: null,
+        driverId: null,
+      }),
+    );
+
+    renderNewOrder('/new');
+
+    // Step 1: Source
+    await user.click(screen.getByRole('radio', { name: /ร้านวัสดุ/ }));
+    // Step 2: Fulfillment -> จัดส่ง
+    await user.click(screen.getByRole('radio', { name: /จัดส่ง/ }));
+    // Step 3: Products -> switch to กรอกจำนวนคิว (เหมา) and type 25 คิว directly
+    await user.click(screen.getByRole('radio', { name: /กรอกจำนวนคิว \(เหมา\)/ }));
+    const cubicInput = screen.getByLabelText('จำนวนคิว หินเล็กคละ เบอร์ 1-3');
+    await user.clear(cubicInput);
+    await user.type(cubicInput, '25');
+    await user.click(screen.getByRole('button', { name: /ถัดไป/ }));
+
+    // Step 4: Customer
+    await user.type(screen.getByLabelText('ค้นหาลูกค้า'), 'สมชาย');
+    await waitFor(() => {
+      expect(screen.getByText('สมชาย ใจดี')).toBeInTheDocument();
+    });
+    await user.click(screen.getByText('สมชาย ใจดี'));
+
+    // Step 5: Delivery (driver optional, enter address + zone + lump-sum delivery surcharge)
+    expect(document.querySelector('[data-wizard-step="delivery"]')).toBeInTheDocument();
+    expect(screen.getByText(/ซื้อขายแบบเหมา · รวม/)).toBeInTheDocument();
+    await user.type(screen.getByLabelText(/ที่อยู่จัดส่ง/), 'ไซต์งานหมู่ 5');
+    await user.selectOptions(screen.getByLabelText(/ตำบลที่จัดส่ง/), 'thung-hua');
+    await user.click(screen.getByRole('button', { name: /ถัดไป/ }));
+
+    // Step 6: Summary -> verify no "0 เที่ยว" text and choose payment method
+    expect(document.querySelector('[data-wizard-step="summary"]')).toBeInTheDocument();
+    expect(screen.getByText('ซื้อขายแบบเหมา (ไม่ระบุเที่ยวรถ)')).toBeInTheDocument();
+    expect(screen.queryByText(/0 เที่ยว/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole('radio', { name: /โอน/ }));
+    await user.click(screen.getByRole('button', { name: /ถัดไป/ }));
+
+    // Step 7: Confirm -> submit and go straight to Bill Page (no driver copy modal since driverId is null)
+    expect(document.querySelector('[data-wizard-step="confirm"]')).toBeInTheDocument();
+    expect(screen.getByText(/เหมา 25 คิว \(ไม่ระบุเที่ยวรถ\)/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /ยืนยันและออกบิล/ }));
+
+    await waitFor(() => {
+      expect(createOrderMock).toHaveBeenCalledTimes(1);
+    });
+    const [draft] = createOrderMock.mock.calls[0];
+    expect(draft.trips).toBe(0);
+    expect(draft.truckSize).toBeNull();
+    expect(draft.feePerTrip).toBe(0);
+    expect(draft.driverId).toBeNull();
+    expect(draft.items).toEqual([
+      expect.objectContaining({
+        productId: 'small-stone',
+        quantity: 25,
+        unitPrice: 400,
+        amount: 10000,
+      }),
+    ]);
+    expect(screen.getByText('Bill Page')).toBeInTheDocument();
+  });
 });

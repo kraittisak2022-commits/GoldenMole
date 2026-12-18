@@ -1,4 +1,4 @@
-import type { Load } from '../calc/trips';
+import { loadQuantity, type Load } from '../calc/trips';
 import type { BadgeTone } from '../components/ui/Badge';
 import type { WizardState } from '../pages/new-order/wizardState';
 import { defaultPaidNow, driverFeeKey } from '../pages/new-order/wizardState';
@@ -73,10 +73,15 @@ export function matchesQuotationSearch(
   );
 }
 
-/** Reconstructs per-product { perTrip, trips } loads from flat items using the truck capacity. */
+/**
+ * Reconstructs per-product loads from flat items.
+ * When `preserveBulkZeroTrips` is true (an order/quotation saved with `trips === 0` in lump-sum mode),
+ * keeps direct cubic quantities (`perTrip: 0, trips: 0, quantity`) instead of splitting into truck trips.
+ */
 export function deriveLoadsFromItems(
   items: Pick<OrderItem, 'productId' | 'quantity'>[],
   truckSize: TruckSize | null,
+  preserveBulkZeroTrips = false,
 ): Record<string, Load> {
   const totals = new Map<string, number>();
   for (const it of items) {
@@ -86,6 +91,10 @@ export function deriveLoadsFromItems(
   const cap = truckSize === 3 ? 3 : 5;
   const out: Record<string, Load> = {};
   for (const [productId, qty] of totals) {
+    if (preserveBulkZeroTrips) {
+      out[productId] = { perTrip: 0, trips: 0, quantity: qty };
+      continue;
+    }
     const trips = Math.max(1, Math.ceil(qty / cap));
     const perTrip = Math.round((qty / trips) * 100) / 100;
     out[productId] = { perTrip, trips };
@@ -156,9 +165,9 @@ function pullCommonFields(
   const delivery = doc.fulfillment === 'delivery';
   const truckSize: TruckSize = doc.truckSize ?? 5;
   const manualDriverFee =
-    delivery && doc.driverWageManual && doc.trips > 0
+    delivery && doc.driverWageManual
       ? {
-          perTrip: Math.round((doc.driverWage / doc.trips) * 100) / 100,
+          perTrip: doc.trips > 0 ? Math.round((doc.driverWage / doc.trips) * 100) / 100 : doc.driverWage,
           key: driverFeeKey({ zoneId: doc.zoneId, truckSize }),
         }
       : null;
@@ -197,13 +206,15 @@ function pullCommonFields(
 
 /** Copies fields from a quotation into wizard state. Always sets feeTouched=true so StepDelivery preserves quoted fees. */
 export function pullFieldsFromQuotation(q: Quotation): Partial<WizardState> {
-  const hasSavedLoads = q.loads && Object.keys(q.loads).length > 0;
-  const loads = hasSavedLoads ? { ...q.loads } : deriveLoadsFromItems(q.items, q.truckSize);
+  const hasSavedLoads = q.loads && Object.values(q.loads).some((l) => loadQuantity(l) > 0);
+  const preserveBulk = q.fulfillment === 'delivery' && q.trips === 0;
+  const loads = hasSavedLoads ? { ...q.loads } : deriveLoadsFromItems(q.items, q.truckSize, preserveBulk);
   return pullCommonFields(q, loads);
 }
 
 /** Copies fields from an order into wizard state. Always sets feeTouched=true so StepDelivery preserves quoted fees. */
 export function pullFieldsFromOrder(o: Order): Partial<WizardState> {
-  const loads = deriveLoadsFromItems(o.items, o.truckSize);
+  const preserveBulk = o.fulfillment === 'delivery' && o.trips === 0;
+  const loads = deriveLoadsFromItems(o.items, o.truckSize, preserveBulk);
   return pullCommonFields(o, loads);
 }

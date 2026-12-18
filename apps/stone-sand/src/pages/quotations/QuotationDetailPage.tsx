@@ -386,7 +386,10 @@ export default function QuotationDetailPage() {
             </SectionTitle>
             <div className="mb-3 grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
               <Info label="ตำบล" value={zone?.name ?? '—'} />
-              <Info label="รถ" value={q.truckSize ? `${q.truckSize} คิว × ${q.trips}` : '—'} />
+              <Info
+                label="รถ"
+                value={q.trips > 0 && q.truckSize ? `${q.truckSize} คิว × ${q.trips}` : q.trips === 0 ? 'เหมาตามคิว' : '—'}
+              />
               <Info
                 label="ระยะจากถนนใหญ่"
                 value={q.roadDistanceKm != null ? `${formatNumber(q.roadDistanceKm)} กม.` : '—'}
@@ -394,8 +397,10 @@ export default function QuotationDetailPage() {
               {q.feePerCubic > 0 ? (
                 <Info
                   label="ค่าส่ง"
-                  value={`${formatNumber(q.feePerCubic)}/คิว${q.feePerTrip ? ` + ${formatNumber(q.feePerTrip)}/เที่ยว` : ''}`}
+                  value={`${formatNumber(q.feePerCubic)}/คิว${q.feePerTrip ? ` + ${formatNumber(q.feePerTrip)}/เที่ยว` : ''}${q.remoteSurcharge ? ` + เหมา ${formatNumber(q.remoteSurcharge)}` : ''}`}
                 />
+              ) : q.trips === 0 ? (
+                <Info label="ค่าส่งเหมา" value={formatNumber(q.deliveryTotal)} />
               ) : (
                 <Info label="ค่าส่ง/เที่ยว" value={formatNumber(q.feePerTrip)} />
               )}

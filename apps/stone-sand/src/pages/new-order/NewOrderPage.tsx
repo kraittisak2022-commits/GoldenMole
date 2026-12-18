@@ -4,6 +4,7 @@ import { ArrowLeft, ArrowRight, Check, FileText, X } from 'lucide-react';
 import { useAuth } from '../../auth/AuthProvider';
 import { useVisibleSources } from '../../auth/useVisibleSources';
 import { unitPriceFor } from '../../calc/pricing';
+import { loadQuantity } from '../../calc/trips';
 import DocumentPickerModal from '../../components/DocumentPickerModal';
 import Button from '../../components/ui/Button';
 import { ErrorBox, Loading } from '../../components/ui/States';
@@ -239,7 +240,7 @@ export default function NewOrderPage() {
   const loadLines = useMemo(
     () =>
       products
-        .filter((p) => (state.loads[p.id]?.perTrip ?? 0) > 0 && (state.loads[p.id]?.trips ?? 0) > 0)
+        .filter((p) => loadQuantity(state.loads[p.id]) > 0)
         .map((p) => ({ id: p.id, name: p.name, ...state.loads[p.id] })),
     [products, state.loads],
   );
@@ -300,7 +301,7 @@ export default function NewOrderPage() {
       const driverFee = editedDriverFee(state) ?? driverTripRate(zone, state.truckSize, state.roadDistanceKm, settings.delivery).perTrip;
       const order = await createOrder(toDraft(state, products, driverFee), user?.displayName || user?.username || '');
       clearDraft();
-      if (order.fulfillment === 'delivery') setCreated(order);
+      if (order.fulfillment === 'delivery' && order.driverId) setCreated(order);
       else openBill(order);
     } catch (err) {
       setSubmitError(err instanceof Error ? err.message : 'บันทึกออเดอร์ไม่สำเร็จ');

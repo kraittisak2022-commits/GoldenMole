@@ -64,7 +64,9 @@ export default function StepConfirm({ state: s, items, zone, driver, onEdit }: P
           {delivery ? (
             <div className="flex flex-col gap-0.5">
               <p className="font-medium">
-                จัดส่ง · ต.{zone?.name ?? '—'} · รถ {s.truckSize} คิว × {s.trips} เที่ยว
+                {s.trips > 0
+                  ? `จัดส่ง · ต.${zone?.name ?? '—'} · รถ ${s.truckSize} คิว × ${s.trips} เที่ยว`
+                  : `จัดส่ง · ต.${zone?.name ?? '—'} · เหมา ${formatNumber(totals.totalQuantity)} คิว (ไม่ระบุเที่ยวรถ)`}
               </p>
               {s.deliveryAddress ? <p className="text-muted">{s.deliveryAddress}</p> : null}
               <p className="text-muted">

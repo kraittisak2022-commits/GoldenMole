@@ -62,7 +62,7 @@ export function mapQuotation(row: any): Quotation {
   rawOrders.sort((a: any, b: any) => String(a.order_date || '').localeCompare(String(b.order_date || '')));
   const loads =
     row.loads && typeof row.loads === 'object' && !Array.isArray(row.loads)
-      ? (row.loads as Record<string, { perTrip: number; trips: number }>)
+      ? (row.loads as Record<string, { perTrip: number; trips: number; quantity?: number }>)
       : {};
 
   return {
@@ -152,7 +152,7 @@ export interface QuotationDraft {
   validUntil: string | null;
   customer: Customer;
   items: OrderItem[];
-  loads?: Record<string, { perTrip: number; trips: number }>;
+  loads?: Record<string, { perTrip: number; trips: number; quantity?: number }>;
   fulfillment: Fulfillment;
   deliveryAddress: string;
   pinLat: number | null;
@@ -245,7 +245,7 @@ export interface QuotationEdit {
   customer?: Customer;
   fulfillment?: Fulfillment;
   items: OrderItem[];
-  loads?: Record<string, { perTrip: number; trips: number }>;
+  loads?: Record<string, { perTrip: number; trips: number; quantity?: number }>;
   deliveryAddress: string;
   pinLat?: number | null;
   pinLng?: number | null;

@@ -348,7 +348,11 @@ function StatementDetails({ statement: s }: { statement: Statement }) {
                   </span>
                   <span className="block truncate text-xs text-muted">
                     {o.items.map((it) => `${it.name} ${formatNumber(it.quantity)} ${it.unit}`).join(', ')}
-                    {o.fulfillment === 'delivery' ? ` · ส่ง ${o.trips} เที่ยว` : ' · มารับเอง'}
+                    {o.fulfillment === 'delivery'
+                      ? o.trips > 0
+                        ? ` · ส่ง ${o.trips} เที่ยว`
+                        : ' · จัดส่ง (เหมา)'
+                      : ' · มารับเอง'}
                   </span>
                 </span>
                 <span className="shrink-0 font-medium tabular-nums">{formatMoney(o.total)}</span>

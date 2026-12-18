@@ -68,14 +68,15 @@ export function driverMessage(o: Order, zone: Zone | undefined, driver: Driver |
     `ลูกค้า: ${o.customer.name}${o.customer.phone ? ` ${formatPhone(o.customer.phone)}` : ''}`,
     `สินค้า: ${o.items.map((it) => `${it.name} ${formatNumber(it.quantity)} ${it.unit}`).join(', ')}`,
   ];
-  if (o.truckSize) lines.push(`รถ ${o.truckSize} คิว × ${o.trips} เที่ยว`);
+  if (o.truckSize && o.trips > 0) lines.push(`รถ ${o.truckSize} คิว × ${o.trips} เที่ยว`);
+  else if (o.fulfillment === 'delivery' && o.trips === 0) lines.push('จัดส่งแบบเหมา (ไม่ระบุเที่ยวรถ)');
   if (zone) lines.push(`ตำบล: ${zone.name}`);
   if (o.deliveryAddress) lines.push(`ที่อยู่: ${o.deliveryAddress}`);
   if (o.pinLat != null && o.pinLng != null) lines.push(`แผนที่: ${googleMapsUrl(o.pinLat, o.pinLng)}`);
   const cod = codToCollect(o);
   if (cod) lines.push(`เก็บเงินปลายทาง: ${formatMoney(cod)} บาท`);
   if (driverPay > 0) {
-    const perTrip = driverPay / o.trips;
+    const perTrip = o.trips > 0 ? driverPay / o.trips : 0;
     const split = o.trips > 1 && Number.isInteger(perTrip) ? ` (เที่ยวละ ${formatNumber(perTrip)} × ${o.trips} เที่ยว)` : '';
     lines.push(`ค่ารถรอบนี้: ${formatNumber(driverPay)} บาท${split}`);
   }

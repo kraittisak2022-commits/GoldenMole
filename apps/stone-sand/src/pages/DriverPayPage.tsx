@@ -518,8 +518,10 @@ function PayoutPanel({
                       <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
                         <PaymentBadge o={o} />
                         <span>
-                          {o.truckSize ? `${o.truckSize} คิว × ` : ''}
-                          {o.trips} เที่ยว · ค่าส่งในบิล {formatNumber(customerDeliveryFee(o))}
+                          {o.trips > 0
+                            ? `${o.truckSize ? `${o.truckSize} คิว × ` : ''}${o.trips} เที่ยว`
+                            : 'งานเหมา (ไม่ระบุเที่ยว)'}{' '}
+                          · ค่าส่งในบิล {formatNumber(customerDeliveryFee(o))}
                         </span>
                       </span>
                       <span
@@ -528,7 +530,7 @@ function PayoutPanel({
                         {b.source === 'zone' && zone
                           ? `ค่ารถ ต.${zone.name} ${truckLabel} ${formatNumber(b.rate.base)}${b.rate.extra ? ` + ตามระยะ ${formatNumber(b.rate.extra)}` : ''} × ${o.trips} เที่ยว`
                           : b.source === 'manual'
-                            ? `ค่ารถที่แอดมินปรับเอง${b.rate.perTrip ? ` (ระบบคำนวณ ${formatNumber(b.rate.perTrip * o.trips)})` : ''}`
+                            ? `ค่ารถที่แอดมินปรับเอง${b.rate.perTrip && o.trips > 0 ? ` (ระบบคำนวณ ${formatNumber(b.rate.perTrip * o.trips)})` : ''}`
                             : b.source === 'stored'
                             ? 'ค่ารถตามที่บันทึกไว้ในออเดอร์'
                             : `${zone ? `ต.${zone.name} ยังไม่ได้ตั้งค่ารถ (${truckLabel})` : 'ไม่มีตำบล'} · ใช้ค่าส่งในบิลแทน`}

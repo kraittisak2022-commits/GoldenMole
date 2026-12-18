@@ -1,4 +1,4 @@
-import { DOC_TITLE, formatDateLongTh, formatDateTh, formatPhone, monthRange, parseDocNo, shiftIsoDate } from './format';
+import { deliveryFeeFormula, DOC_TITLE, formatDateLongTh, formatDateTh, formatPhone, monthRange, parseDocNo, shiftIsoDate } from './format';
 
 describe('date helpers', () => {
   it('moves across month and year ends', () => {
@@ -41,5 +41,17 @@ describe('format helpers', () => {
   it('formats Thai phone numbers', () => {
     expect(formatPhone('0931234567')).toBe('093-123-4567');
     expect(formatPhone('054 123 456')).toBe('05-412-3456');
+  });
+
+  it('formats delivery fee formulas for per-trip and 0-trip lump-sum orders', () => {
+    expect(deliveryFeeFormula({ feePerCubic: 40, cubic: 25, feePerTrip: 0, trips: 0, remoteSurcharge: 500 })).toBe(
+      '40 × 25 คิว + 500',
+    );
+    expect(deliveryFeeFormula({ feePerCubic: 0, cubic: 25, feePerTrip: 0, trips: 0, remoteSurcharge: 1500 })).toBe(
+      '1,500',
+    );
+    expect(deliveryFeeFormula({ feePerCubic: 0, cubic: 25, feePerTrip: 0, trips: 0, remoteSurcharge: 0 })).toBe(
+      'ไม่มีค่าส่ง',
+    );
   });
 });

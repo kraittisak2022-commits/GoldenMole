@@ -1,4 +1,4 @@
-import { suggestTruckSize, totalTrips, truckFits, truckForLoads } from './trips';
+import { isBulkLoad, isTripLoad, loadQuantity, suggestTruckSize, totalTrips, truckFits, truckForLoads } from './trips';
 
 describe('trips', () => {
   it('suggests a 3 คิว truck for small loads', () => {
@@ -13,6 +13,16 @@ describe('trips', () => {
     expect(totalTrips([{ perTrip: 3, trips: 2 }])).toBe(2);
     expect(totalTrips([{ perTrip: 3, trips: 2 }, { perTrip: 5, trips: 1 }])).toBe(3);
     expect(totalTrips([{ perTrip: 0, trips: 2 }, { perTrip: 3, trips: 0 }])).toBe(0);
+  });
+
+  it('supports lump-sum cubic loads without truck trips or 5-คิว cap', () => {
+    const bulk = { perTrip: 0, trips: 0, quantity: 42.5 };
+    expect(isBulkLoad(bulk)).toBe(true);
+    expect(isTripLoad(bulk)).toBe(false);
+    expect(loadQuantity(bulk)).toBe(42.5);
+    expect(totalTrips([bulk])).toBe(0);
+    expect(truckFits(3, [bulk])).toBe(true);
+    expect(truckFits(5, [bulk])).toBe(true);
   });
 
   it('picks the smallest truck that carries the largest load per trip', () => {

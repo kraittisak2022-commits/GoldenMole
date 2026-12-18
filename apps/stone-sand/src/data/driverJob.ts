@@ -44,7 +44,7 @@ function mapJob(raw: unknown): DriverJob | null {
         }))
       : [],
     truckSize: num(j.truckSize),
-    trips: Number(j.trips) || 1,
+    trips: j.trips == null ? 1 : Number(j.trips) || 0,
     zone: (j.zone as string | null) ?? null,
     address: String(j.address ?? ''),
     lat: num(j.lat),

@@ -56,7 +56,7 @@ export function customerDeliveryFee(o: Pick<Order, 'deliveryTotal' | 'deliveryDi
 export function driverPayBreakdown(o: PayOrder, zone: ZoneRates, delivery: DeliverySettings): DriverPayBreakdown {
   const rate = driverTripRate(zone, o.truckSize, o.roadDistanceKm, delivery);
   if (o.driverWageManual) return { amount: o.driverWage, source: 'manual', rate };
-  if (rate.perTrip > 0) return { amount: rate.perTrip * o.trips, source: 'zone', rate };
+  if (rate.perTrip > 0 && o.trips > 0) return { amount: rate.perTrip * o.trips, source: 'zone', rate };
   if (o.driverWage > 0) return { amount: o.driverWage, source: 'stored', rate };
   return { amount: customerDeliveryFee(o), source: 'customerFee', rate };
 }

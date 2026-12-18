@@ -4,6 +4,7 @@ import Field from '../../components/ui/Field';
 import NumberInput from '../../components/ui/NumberInput';
 import Textarea from '../../components/ui/Textarea';
 import { lineDiscount } from '../../calc/pricing';
+import { isBulkLoad, isTripLoad } from '../../calc/trips';
 import { draftTotals } from '../../data/orders';
 import { deliveryFeeFormula, formatMoney, formatNumber } from '../../lib/format';
 import { ORDER_SOURCE_LABEL, PAYMENT_METHOD_LABEL, type OrderItem, type PaymentMethod } from '../../types';
@@ -43,10 +44,12 @@ export default function StepSummary({ state: s, patch, items }: Props) {
                 <div className="flex items-start justify-between gap-3">
                   <div>
                     <p className="font-medium">{it.name}</p>
-                    {load ? (
+                    {load && isTripLoad(load) ? (
                       <p className="text-muted">
                         {formatNumber(load.perTrip)} {it.unit} × {load.trips} เที่ยว = {formatNumber(it.quantity)} {it.unit}
                       </p>
+                    ) : isBulkLoad(load) ? (
+                      <p className="text-muted">ซื้อขายแบบเหมา (ไม่ระบุเที่ยวรถ)</p>
                     ) : null}
                     <p className="text-muted">
                       {formatNumber(it.quantity)} {it.unit} × {formatNumber(it.unitPrice)} บาท
@@ -88,8 +91,13 @@ export default function StepSummary({ state: s, patch, items }: Props) {
                 <div>
                   <p className="font-medium">ค่าจัดส่ง</p>
                   <p className="text-muted">
-                    {deliveryFeeFormula({ ...s, cubic: totals.totalQuantity, remoteSurcharge: 0 })}
-                    {s.remoteSurcharge ? ` + ที่กันดาร ${formatNumber(s.remoteSurcharge)}` : ''}
+                    {s.trips === 0 && s.feePerCubic === 0 && s.remoteSurcharge > 0
+                      ? `ค่าส่งเหมา ${formatNumber(s.remoteSurcharge)} บาท`
+                      : `${deliveryFeeFormula({ ...s, cubic: totals.totalQuantity, remoteSurcharge: 0 })}${
+                          s.remoteSurcharge
+                            ? ` + ${s.trips === 0 ? 'ค่าส่งเหมา/บวกเพิ่ม' : 'ที่กันดาร'} ${formatNumber(s.remoteSurcharge)}`
+                            : ''
+                        }`}
                   </p>
                 </div>
                 <div className="text-right">
