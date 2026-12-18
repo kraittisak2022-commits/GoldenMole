@@ -68,6 +68,12 @@ export default function OrdersPage() {
               <FileText size={16} aria-hidden /> ดึงจากใบเสนอราคา
             </Link>
             <Link
+              to="/quotations/new"
+              className="inline-flex min-h-11 items-center gap-2 rounded border border-primary/40 bg-primary-soft/50 px-4 text-sm font-medium text-primary hover:bg-primary-soft"
+            >
+              <Plus size={18} aria-hidden /> สร้างใบเสนอราคา
+            </Link>
+            <Link
               to="/new"
               className="hidden min-h-11 items-center gap-2 rounded bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary-hover md:inline-flex"
             >

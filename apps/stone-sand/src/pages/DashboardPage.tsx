@@ -73,22 +73,22 @@ export default function DashboardPage() {
   return (
     <div className="flex flex-col gap-6">
       <h1 className="sr-only">หน้าแรก</h1>
-      <div className="hidden justify-end gap-2 md:flex">
+      <div className="grid grid-cols-2 gap-2 md:flex md:flex-wrap md:justify-end">
         <Link
           to="/new?pickQuotation=1"
-          className="inline-flex min-h-12 items-center gap-2 rounded border border-border bg-surface px-4 text-sm font-medium text-ink hover:bg-subtle"
+          className="col-span-2 inline-flex min-h-11 items-center justify-center gap-2 rounded border border-border bg-surface px-4 text-sm font-medium text-ink hover:bg-subtle md:min-h-12"
         >
           <FileText size={18} aria-hidden /> เปิดออเดอร์จากใบเสนอราคา
         </Link>
         <Link
           to="/quotations/new"
-          className="inline-flex min-h-12 items-center gap-2 rounded border border-border bg-surface px-4 text-sm font-medium text-ink hover:bg-subtle"
+          className="inline-flex min-h-12 items-center justify-center gap-2 rounded border border-primary/40 bg-primary-soft/50 px-4 text-sm font-medium text-primary hover:bg-primary-soft md:px-5 md:text-base"
         >
-          <Plus size={18} aria-hidden /> สร้างใบเสนอราคา
+          <Plus size={20} aria-hidden /> สร้างใบเสนอราคา
         </Link>
         <Link
           to="/new"
-          className="inline-flex min-h-12 items-center gap-2 rounded bg-primary px-5 text-base font-medium text-primary-foreground hover:bg-primary-hover"
+          className="inline-flex min-h-12 items-center justify-center gap-2 rounded bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary-hover md:px-5 md:text-base"
         >
           <Plus size={20} aria-hidden /> สร้างออเดอร์
         </Link>

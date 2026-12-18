@@ -65,9 +65,9 @@ export default function AppShell() {
             </Link>
             <Link
               to="/quotations/new"
-              className="flex min-h-10 items-center justify-center gap-2 rounded border border-border bg-surface px-4 text-sm font-medium text-ink transition-colors hover:bg-subtle"
+              className="flex min-h-11 items-center justify-center gap-2 rounded border border-primary/40 bg-primary-soft/50 px-4 text-sm font-medium text-primary transition-colors hover:bg-primary-soft"
             >
-              <Plus size={16} aria-hidden />
+              <Plus size={18} aria-hidden />
               สร้างใบเสนอราคา
             </Link>
           </div>
